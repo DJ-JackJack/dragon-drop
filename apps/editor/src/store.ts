@@ -7,7 +7,7 @@ import {
   type ChangeEntry, type ChatItem, type ChatSettings, type CheckpointInfo, type ClaudeState, type ClientMsg, type Features, type LevelsFile, type MapMeta,
   type ProjectInfo, type Rect, type RefInfo, type Selection, type ServerMsg, type Usage, type PrefabInfo, type GenerateRequest, HeightField, type RiverPath, decodeFrame, decodeFrameHeader, emptyUsage, selectionShape,
   PICTURE_HEAD_BYTES, pictureKind, referencePictureProblem, type LakeShape, type MapLabel, type NamedWater, type RiverSize, EDIT_MESSAGES, IMAGE_HEAD_BYTES, imageSize,
-  type CompareResult, type Units, cleanUnits, DEFAULT_UNITS, distUnit, fmtHeight, fromKm, unitsFor,
+  type CompareResult, type Units, cleanUnits, DEFAULT_UNITS, distUnit, fmtHeight, fromKm, unitsFor, applyDerivedPatchPacked,
 } from "@mapmaker/core";
 import { repaintNeeded } from "./metaDiff.ts";
 
@@ -112,6 +112,9 @@ export interface DerivedLite {
 }
 
 /** A received climate frame, to be handed on (transferred) to the paint worker: the planes start at `offset` in `buf`. */
+/** Only part of the climate layers changed (a `derived_patch` frame): `rect` of each of `planes` layers (packDerived's order), and the rivers. */
+export interface DerivedPatch { rect: Rect; planes: number; payload: Uint8Array; seq: number; rivers: RiverPath[]; repaint: Rect | null }
+
 export interface DerivedFrame {
   buf: ArrayBuffer;
   offset: number;
@@ -155,6 +158,8 @@ class Store {
   private derivedListeners = new Set<(frame: DerivedFrame) => void>();
   /** A box of the ground painted by hand (after a Ground stroke: the rest of the climate layers are unchanged). */
   private groundListeners = new Set<(rect: Rect, planes: Uint8Array) => void>();
+  /** Only part of the climate layers changed (a `derived_patch` frame). */
+  private derivedPatchListeners = new Set<(p: DerivedPatch) => void>();
   /** A climate frame that arrived while nobody was listening (the map view mounts a moment after the first frames). */
   private pendingDerived: DerivedFrame | null = null;
   private retry = 0;
@@ -174,6 +179,11 @@ class Store {
    * New climate frames, to be handed to the paint worker (the first listener takes the buffer: it is transferred, not copied). A frame that
    * arrived before anyone listened is delivered as soon as someone does.
    */
+  onDerivedPatch(cb: (p: DerivedPatch) => void) {
+    this.derivedPatchListeners.add(cb);
+    return () => { this.derivedPatchListeners.delete(cb); };
+  }
+
   onGround(cb: (rect: Rect, planes: Uint8Array) => void) {
     this.groundListeners.add(cb);
     return () => { this.groundListeners.delete(cb); };
@@ -363,6 +373,20 @@ class Store {
     const { header, payload, bytes } = decodeFrame(buf);
     if (header.t === "ground") {
       for (const cb of this.groundListeners) cb(header.rect, bytes);
+      return;
+    }
+    if (header.t === "derived_patch") {
+      // only part of the climate layers changed: the rivers kept here, the layers to the paint worker (or into a whole frame still waiting for it)
+      if (!this.derived || !header.planes) return;
+      const p: DerivedPatch = { rect: header.rect, planes: header.planes, payload: bytes, seq: header.seq, rivers: header.rivers ?? [], repaint: header.repaint ?? null };
+      this.derived = { ...this.derived, seq: p.seq, rivers: p.rivers };
+      this.set({ derivedVersion: this.state.derivedVersion + 1 });
+      const w = this.pendingDerived;
+      if (w) {
+        if (applyDerivedPatchPacked(new Uint8Array(w.buf, w.offset, w.length), w.W, w.H, p.rect, p.payload, p.planes)) this.pendingDerived = { ...w, seq: p.seq, rivers: p.rivers };
+        return;
+      }
+      for (const cb of this.derivedPatchListeners) cb(p);
       return;
     }
     if (header.t === "snapshot") {

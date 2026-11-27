@@ -3,6 +3,7 @@
  * temperature, moisture, coast distances, lakes and rivers. The server recomputes these after
  * edits settle and sends them to the editor.
  */
+import type { DerivedChange } from "./derivedDiff.ts";
 import type { MapDoc } from "./doc.ts";
 import { distanceTo, gaussianBlur, removeSpires, upwindMax, upwindMaxDir } from "./fields.ts";
 import { type RiverInflow, type RiverPath, computeHydrology } from "./hydrology.ts";
@@ -79,6 +80,12 @@ export interface DeriveExtras {
 export interface Derived {
   W: number;
   H: number;
+  /**
+   * What changed since the result the compute thread worked out before this one (`from` is that one's tag), when it was asked to compare: `planes` in
+   * the layers, `change` what to paint again (with the rivers). The hub then sends the editors only that part (a `derived_patch` frame;
+   * docs/BRUSH-SPEED.md, stage 3).
+   */
+  diff?: { from: string; change: DerivedChange; planes: DerivedChange };
   /** Heightmap change number these were computed from. */
   seq: number;
   temp: Uint8Array;

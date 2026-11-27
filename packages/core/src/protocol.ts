@@ -289,8 +289,16 @@ export type ServerMsg =
   | { t: "error"; message: string };
 
 export interface FrameHeader {
-  /** ground: the painted ground's two planes (code, then weight) in `rect` only, after a Ground stroke (the rest of the climate is unchanged). */
-  t: "snapshot" | "patch" | "derived" | "ground";
+  /**
+   * ground: the painted ground's two planes (code, then weight) in `rect` only, after a Ground stroke (the rest of the climate is unchanged).
+   * derived_patch: the climate layers worked out again, but only `rect` of each changed (`planes` of them, in packDerived's order, each rect.w * rect.h
+   * bytes; an empty rect when no pixel changed) and the rivers; sent only when the editors hold the layers it was compared with (docs/BRUSH-SPEED.md).
+   */
+  t: "snapshot" | "patch" | "derived" | "ground" | "derived_patch";
+  /** derived_patch: the map's size, how many planes the layers have, and what to paint again (the changed layers and rivers; missing: nothing). */
+  size?: { w: number; h: number };
+  planes?: number;
+  repaint?: Rect;
   projectId: string;
   rect: Rect;
   seq: number;
@@ -321,7 +329,7 @@ export function decodeFrame(buf: ArrayBuffer): { header: FrameHeader; payload: F
   const header = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 4, len))) as FrameHeader;
   const off = (4 + len + 3) & ~3;
   const body = buf.slice(off);
-  return { header, payload: header.t === "derived" || header.t === "ground" ? new Float32Array(0) : new Float32Array(body), bytes: new Uint8Array(body) };
+  return { header, payload: header.t === "derived" || header.t === "ground" || header.t === "derived_patch" ? new Float32Array(0) : new Float32Array(body), bytes: new Uint8Array(body) };
 }
 
 /** Pack derived layers for the wire (rivers travel in the frame header). */
@@ -334,6 +342,43 @@ export function packDerived(d: { temp: Uint8Array; moist: Uint8Array; seaDist: U
   if (d.ground) { out.set(d.ground, 8 * n); if (d.groundW) out.set(d.groundW, 9 * n); }
   out.set(d.temp, 0); out.set(d.moist, n); out.set(d.seaDist, 2 * n); out.set(d.landDist, 3 * n); out.set(d.lakes, 4 * n); out.set(d.snow, 5 * n);
   return out;
+}
+
+type Planes = { temp: Uint8Array; moist: Uint8Array; seaDist: Uint8Array; landDist: Uint8Array; lakes: Uint8Array; snow: Uint8Array; rock?: Uint8Array; volcanic?: Uint8Array; ground?: Uint8Array; groundW?: Uint8Array };
+/** The layers in packDerived's order. */
+const PLANE_ORDER = ["temp", "moist", "seaDist", "landDist", "lakes", "snow", "rock", "volcanic", "ground", "groundW"] as const;
+
+/** How many planes packDerived writes for these layers. */
+export function derivedPlaneCount(d: { rock?: unknown; volcanic?: unknown; ground?: unknown }): number {
+  return d.ground ? 10 : d.volcanic ? 8 : d.rock ? 7 : 6;
+}
+
+/** The part `box` of the first `n` planes, in packDerived's order (an optional plane the layers don't have as zeros), for a `derived_patch` frame. */
+export function packDerivedPatch(d: Planes, W: number, box: { x: number; y: number; w: number; h: number }, n: number): Uint8Array {
+  const k = box.w * box.h, out = new Uint8Array(n * k);
+  for (let p = 0; p < n; p++) {
+    const plane = d[PLANE_ORDER[p]];
+    if (!plane) continue;
+    for (let y = 0; y < box.h; y++) { const from = (box.y + y) * W + box.x; out.set(plane.subarray(from, from + box.w), p * k + y * box.w); }
+  }
+  return out;
+}
+
+/** A `derived_patch` written into whole-map layers, in place. False (and nothing written) when they don't have that many planes. */
+export function applyDerivedPatch(d: Planes, W: number, box: { x: number; y: number; w: number; h: number }, payload: Uint8Array, n: number): boolean {
+  const k = box.w * box.h;
+  const planes = PLANE_ORDER.slice(0, n).map((name) => d[name]);
+  if (planes.some((p) => !p) || payload.length < n * k) return false;
+  for (let p = 0; p < n; p++) for (let y = 0; y < box.h; y++) planes[p]!.set(payload.subarray(p * k + y * box.w, p * k + (y + 1) * box.w), (box.y + y) * W + box.x);
+  return true;
+}
+
+/** The same into a whole frame as packDerived lays it out (plane p at p * W * H). False when it holds fewer planes. */
+export function applyDerivedPatchPacked(bytes: Uint8Array, W: number, H: number, box: { x: number; y: number; w: number; h: number }, payload: Uint8Array, n: number): boolean {
+  const N = W * H, k = box.w * box.h;
+  if (bytes.length < n * N || payload.length < n * k) return false;
+  for (let p = 0; p < n; p++) for (let y = 0; y < box.h; y++) bytes.set(payload.subarray(p * k + y * box.w, p * k + (y + 1) * box.w), p * N + (box.y + y) * W + box.x);
+  return true;
 }
 
 export function unpackDerived(bytes: Uint8Array, W: number, H: number, seq: number, rivers: RiverPath[]) {

@@ -8,7 +8,7 @@ import {
   type Features, type SpriteData, type TileData, HeightField, boxResize, type ShrinkJob, type ShrunkPicture, shrinkPicture, pictureKindHint, buildClimateNoise, buildNoiseCache, computeDerived, regionalHeights, renderBattle, renderBattleRoofPictures, renderPainted, resolveRiverSources,
   type CarveOptions, type CarveResult, type RiverPath, carveValleys, type DrainLakeResult, drainLakeAt,
   type GenerateRequest, type GeneratedLevel, type GeneratedVillage, runGenerator, inkSymbols, renderInk,
-  type GroundPlanes, type Rect, groundPaintPlanes, groundPlanesBox,
+  type GroundPlanes, type Rect, groundPaintPlanes, groundPlanesBox, derivedChanges, derivedPlaneCount,
 } from "@mapmaker/core";
 import { type ReadResult, type ReaderOptions, type RGBAImage, type StreetReadOptions, type WaterReadOptions, readBuildings, readStreets, readWater, renderCity, sampleGroundColours, type CompareOptions, type CompareResult, compareHeatMap, compareToTrace } from "@mapmaker/core";
 
@@ -23,8 +23,11 @@ import { type PreparedReference, decodeImage, encodePngRgba, prepareReference } 
 import { NoiseStore } from "./noiseStore.ts";
 
 export interface MapCompute {
-  /** Climate, coast distances, lakes and rivers for the doc as it is now. */
-  derive(doc: MapDoc, seq: number): Promise<Derived>;
+  /**
+   * Climate, coast distances, lakes and rivers for the doc as it is now. With `tags`, the result is kept as `tag` and compared with the one kept as
+   * `diffWith` (the last one the hub sent the editors): `Derived.diff` says what changed.
+   */
+  derive(doc: MapDoc, seq: number, tags?: DeriveTags): Promise<Derived>;
   /** Only the ground painted by hand (core groundPaintPlanes), and the box where it differs from `prev`: all a Ground stroke changes. */
   groundPlanes(doc: MapDoc, prev: GroundPlanes): Promise<{ planes: GroundPlanes; box: Rect | null }>;
   /** Painted Relief render (RGBA) of the whole map. */
@@ -97,7 +100,7 @@ export function thumbnailOf(bytes: Uint8Array, max: number): Thumbnail | null {
 
 // ------------------------------------------------------------------ shared job runner
 export type Job =
-  | { op: "derive"; W: number; H: number; heights: Float32Array; meta: MapMeta; regions?: ClimateRegion[]; groundCells?: RealmGrid; baseClimate?: BaseClimate; inflows?: RiverInflow[]; seq: number }
+  | { op: "derive"; W: number; H: number; heights: Float32Array; meta: MapMeta; regions?: ClimateRegion[]; groundCells?: RealmGrid; baseClimate?: BaseClimate; inflows?: RiverInflow[]; seq: number } & Partial<DeriveTags>
   | { op: "ground_planes"; meta: MapMeta; groundCells?: RealmGrid; prev: GroundPlanes }
   | { op: "regional"; W: number; H: number; heights: Float32Array; meta: MapMeta; plan: RegionalPlan; seed: number }
   | { op: "paint"; W: number; H: number; heights: Float32Array; meta: MapMeta; derived: Derived }
@@ -127,7 +130,19 @@ export interface NoiseStorage {
  * Runs jobs, keeping noise per (size, seed): the cheap climate fields for derive, the full
  * texture noise (seconds to build on big maps) only for painting.
  */
+/** What a derive job is kept as, and what it is compared with (`Derived.diff`). */
+export interface DeriveTags { tag: string; diffWith: string | null }
+
+/** The layers' planes copied (the result's own go to the hub), the rivers shared. */
+function copyLayers(d: Derived): Derived {
+  const c = { ...d };
+  for (const k of ["temp", "moist", "seaDist", "landDist", "lakes", "snow", "rock", "volcanic", "ground", "groundW"] as const) { const p = d[k]; if (p) (c as Record<string, unknown>)[k] = p.slice(); }
+  return c;
+}
+
 export class JobRunner {
+  /** The last climate worked out, to compare the next with (stage 3 of docs/BRUSH-SPEED.md). */
+  private lastDerived: { tag: string; d: Derived } | null = null;
   private full: NoiseCache | null = null;
   private climate: ClimateNoise | null = null;
   /** The last picture read (decoding a big one takes a second or two: reading it again with other samples shouldn't). */
@@ -208,7 +223,19 @@ export class JobRunner {
       ...(job.op === "derive" && (job.regions || job.groundCells) && { features: { places: [], labels: [], ...(job.regions && { regions: job.regions }), ...(job.groundCells && { groundCells: job.groundCells }) } }),
       ...(job.op === "derive" && job.baseClimate && { baseClimate: job.baseClimate }),
     };
-    if (job.op === "derive") return computeDerived(doc, this.climateNoise(job.W, job.H, job.meta.seed), job.seq, { inflows: job.inflows });
+    if (job.op === "derive") {
+      const d = computeDerived(doc, this.climateNoise(job.W, job.H, job.meta.seed), job.seq, { inflows: job.inflows });
+      if (job.tag) {
+        // compared with the last result when that is the one the editors hold (the same layers), then kept for the next (a copy: these go to the hub)
+        const last = this.lastDerived;
+        if (last && job.diffWith && last.tag === job.diffWith && derivedPlaneCount(last.d) === derivedPlaneCount(d)) {
+          const c = derivedChanges(last.d, d);
+          d.diff = { from: job.diffWith, change: c.repaint, planes: c.planes };
+        }
+        this.lastDerived = { tag: job.tag, d: copyLayers(d) };
+      }
+      return d;
+    }
     const out = new Uint8ClampedArray(job.W * job.H * 4);
     if (job.meta.style === "ink") renderInk(doc, job.derived, { x: 0, y: 0, w: job.W, h: job.H }, out, inkSymbols(doc, job.derived));
     else renderPainted(doc, job.derived, this.fullNoise(job.W, job.H, job.meta.seed), null, out);
@@ -231,8 +258,8 @@ export class InlineCompute implements MapCompute {
   async groundPlanes(doc: MapDoc, prev: GroundPlanes) {
     return this.runner.run({ op: "ground_planes", meta: structuredClone(doc.meta), groundCells: groundOf(doc), prev }) as { planes: GroundPlanes; box: Rect | null };
   }
-  async derive(doc: MapDoc, seq: number) {
-    return this.runner.run({ op: "derive", ...snapshot(doc), regions: regionsOf(doc), groundCells: groundOf(doc), baseClimate: doc.baseClimate, inflows: inflowsOf(doc), seq }) as Derived;
+  async derive(doc: MapDoc, seq: number, tags?: DeriveTags) {
+    return this.runner.run({ op: "derive", ...snapshot(doc), regions: regionsOf(doc), groundCells: groundOf(doc), baseClimate: doc.baseClimate, inflows: inflowsOf(doc), seq, ...tags }) as Derived;
   }
   async regional(doc: MapDoc, plan: RegionalPlan, seed: number) {
     return this.runner.run({ op: "regional", ...snapshot(doc), plan, seed }) as Float32Array;
@@ -348,10 +375,10 @@ export class WorkerCompute implements MapCompute {
     this.inline = new InlineCompute(noiseDir ? new NoiseStore(noiseDir) : undefined);
   }
 
-  derive(doc: MapDoc, seq: number): Promise<Derived> {
-    if (this.deriver.dead) return this.inline.derive(doc, seq);
+  derive(doc: MapDoc, seq: number, tags?: DeriveTags): Promise<Derived> {
+    if (this.deriver.dead) return this.inline.derive(doc, seq, tags);
     const s = snapshot(doc);
-    return this.deriver.call<Derived>({ op: "derive", ...s, regions: regionsOf(doc), groundCells: groundOf(doc), baseClimate: doc.baseClimate, inflows: inflowsOf(doc), seq }, [s.heights.buffer as ArrayBuffer]);
+    return this.deriver.call<Derived>({ op: "derive", ...s, regions: regionsOf(doc), groundCells: groundOf(doc), baseClimate: doc.baseClimate, inflows: inflowsOf(doc), seq, ...tags }, [s.heights.buffer as ArrayBuffer]);
   }
 
   /** (on the painter thread: the deriver may be busy with the whole climate for a minute's edits) */

@@ -3,9 +3,9 @@
  * The texture noise comes from the server's copy on disk when there is one (the paint worker fetches it itself, so this thread never touches those
  * 80 MB); otherwise this builds it on several threads as before, and a worker of its own keeps a copy on the server for the next launch.
  */
-import { type NoiseBand, type PaintView, type Rect, noiseCacheBuffers } from "@mapmaker/core";
+import { type NoiseBand, type PaintView, type Rect, applyDerivedPatchPacked, noiseCacheBuffers } from "@mapmaker/core";
 import type { PaintIn, PaintOut } from "./paintWorker.ts";
-import type { DerivedFrame } from "./store.ts";
+import type { DerivedFrame, DerivedPatch } from "./store.ts";
 
 export interface PaintClientEvents {
   pixels(rect: Rect, data: Uint8ClampedArray): void;
@@ -48,6 +48,27 @@ export class PaintClient {
 
   patch(rect: Rect, data: Float32Array, view: PaintView) {
     if (this.opened) this.post({ t: "patch", gen: this.gen, rect, data, view }, [data.buffer]);
+  }
+
+  /** A Ground stroke being painted: its cells so far and the box they changed (the worker shows it until `groundPreviewEnd`). */
+  groundPreview(grid: { w: number; h: number; scale: number }, cells: Uint8Array, rect: Rect, view: PaintView) {
+    if (this.opened) this.post({ t: "groundPreview", gen: this.gen, grid, cells, rect, view }, [cells.buffer]);
+  }
+  groundPreviewEnd() {
+    if (this.opened) this.post({ t: "groundPreviewEnd", gen: this.gen });
+  }
+
+  /** Only part of the climate layers changed (a `derived_patch` frame); written into a whole frame still waiting to go to the worker. */
+  derivedPatch(p: DerivedPatch, view: PaintView) {
+    if (!this.opened) {
+      const w = this.waiting;
+      if (w && applyDerivedPatchPacked(new Uint8Array(w.frame.buf, w.frame.offset, w.frame.length), w.frame.W, w.frame.H, p.rect, p.payload, p.planes)) {
+        this.waiting = { frame: { ...w.frame, seq: p.seq, rivers: p.rivers }, view };
+      }
+      return;
+    }
+    const payload = p.payload.slice();
+    this.post({ t: "derivedPatch", gen: this.gen, rect: p.rect, planes: p.planes, payload, seq: p.seq, rivers: p.rivers, repaint: p.repaint, view }, [payload.buffer]);
   }
 
   /** A box of the ground painted by hand (a `ground` frame's planes: code then weight). */

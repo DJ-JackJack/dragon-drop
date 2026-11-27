@@ -62,7 +62,16 @@ export function groundPaintPlanes(doc: Pick<MapDoc, "meta" | "features">): { cod
   if (!raw) return null;
   const g = groundGridOf(doc), cells = decodeRealmCells(g);
   if (!cells.some((v) => v)) return null;
-  const W = doc.meta.width, H = doc.meta.height, gw = g.w, gh = g.h, s = g.scale;
+  const W = doc.meta.width, H = doc.meta.height;
+  const code = new Uint8Array(W * H), weight = new Uint8Array(W * H);
+  fillGroundPlanes(W, H, g, cells, groundPrep(g, cells), { x: 0, y: 0, w: W, h: H }, code, weight);
+  return { code, weight };
+}
+
+/** What every pixel's painted ground is worked out from: how painted each cell is (`soft`), and which cells are near a painted one (`near`). */
+export interface GroundPrep { soft: Float32Array; near: Uint8Array }
+export function groundPrep(g: { w: number; h: number }, cells: Uint8Array): GroundPrep {
+  const gw = g.w, gh = g.h;
   // how painted each cell is: 1 inside, a little less on the painting's edge, a little more than nothing just outside it
   const soft = new Float32Array(gw * gh);
   for (let y = 0; y < gh; y++) for (let x = 0; x < gw; x++) {
@@ -74,7 +83,6 @@ export function groundPaintPlanes(doc: Pick<MapDoc, "meta" | "features">): { cod
     }
     soft[y * gw + x] = cells[y * gw + x] ? (n >= 6 ? 1 : 0.8) : (n / 8) * 0.45;
   }
-  const at = (x: number, y: number) => soft[Math.min(gh - 1, Math.max(0, y)) * gw + Math.min(gw - 1, Math.max(0, x))];
   // (cells within two of a painted one: only their pixels can be painted, so a big map's other millions of pixels cost nothing)
   const near = new Uint8Array(gw * gh);
   for (let y = 0; y < gh; y++) for (let x = 0; x < gw; x++) {
@@ -84,9 +92,26 @@ export function groundPaintPlanes(doc: Pick<MapDoc, "meta" | "features">): { cod
       if (xx >= 0 && yy >= 0 && xx < gw && yy < gh) near[yy * gw + xx] = 1;
     }
   }
-  const code = new Uint8Array(W * H), weight = new Uint8Array(W * H);
+  return { soft, near };
+}
+
+/** How far (map px) a changed cell reaches in the planes: a pixel is worked out from the cells round where its wandering edge moves it. */
+export const groundReach = (scale: number) => Math.ceil(3 * scale + scale * 0.9) + 1;
+
+/**
+ * The painted ground of every pixel in `rect` (map px), written into `code` and `weight` (whole-map planes; pixels in `rect` that aren't painted get 0).
+ * The same numbers as working out the whole map: each pixel depends only on the cells round it. The paint worker uses it for the box under a Ground
+ * stroke while it is painted (docs/BRUSH-SPEED.md, stage 3).
+ */
+export function fillGroundPlanes(W: number, H: number, g: { w: number; h: number; scale: number }, cells: Uint8Array, prep: GroundPrep,
+  rect: { x: number; y: number; w: number; h: number }, code: Uint8Array, weight: Uint8Array): void {
+  const gw = g.w, gh = g.h, s = g.scale, { soft, near } = prep;
+  const at = (x: number, y: number) => soft[Math.min(gh - 1, Math.max(0, y)) * gw + Math.min(gw - 1, Math.max(0, x))];
   const reach = s * 0.9, S = Math.max(4, s * 3);
-  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+  const x0 = Math.max(0, rect.x), y0 = Math.max(0, rect.y), x1 = Math.min(W, rect.x + rect.w), y1 = Math.min(H, rect.y + rect.h);
+  for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) {
+    const i = y * W + x;
+    code[i] = 0; weight[i] = 0;
     if (!near[Math.min(gh - 1, Math.floor(y / s)) * gw + Math.min(gw - 1, Math.floor(x / s))]) continue;
     // a little way off, by a smooth noise: the edge wanders
     const jx = x + 0.5 + (wander(x, y, S) - 0.5) * 2 * reach, jy = y + 0.5 + (wander(x + 7919, y + 104729, S) - 0.5) * 2 * reach;
@@ -103,11 +128,9 @@ export function groundPaintPlanes(doc: Pick<MapDoc, "meta" | "features">): { cod
       }
     }
     if (!c || !groundOfCode(c)) continue;
-    const i = y * W + x;
     code[i] = c;
     weight[i] = Math.round(Math.min(1, v) * 255);
   }
-  return { code, weight };
 }
 
 const BIOME_KEYS = ["tundra", "boreal", "temperate", "warm", "alpine", "savanna", "steppe", "marsh",

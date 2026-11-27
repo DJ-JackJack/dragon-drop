@@ -91,7 +91,36 @@ per-pixel loop and the grounds' textures; the blur's margin (3 sigma, 87 px on a
 6. **If still not enough: a quick look while the mouse is down.** Paint the stroke's patches at half resolution (a quarter of the work) and paint them
    properly when the stroke ends.
 
-### Stage 3: what comes after a stroke
+### Stage 3: what comes after a stroke *(steps 7 and 8 done 2026-11-26; 9 looked into; 10 not needed)*
+
+- **The Ground stroke shows as it is painted** (step 8): core's painted-ground planes split into `groundPrep` (the whole grid) and
+  `fillGroundPlanes` (any box); the Ground tool sends its cells once a frame (`groundCtl.setPreview`, requestAnimationFrame), and the paint worker
+  works out the ground under the brush (`PaintEngine.previewGround`, a changed cell reaches `groundReach(scale)` px) and paints it; the stroke is kept
+  over any climate frame or painted ground that arrives meanwhile (`reapplyPreview`), until its edit comes back (`paintingArrived`). The server's
+  planes for the stroke then change nothing (`setGroundRect` reports whether anything changed): a test checks the box and the whole map agree.
+- **Only what changed of the climate** (step 7): the compute thread keeps its last result (`JobRunner.lastDerived`, by a tag the hub gives each
+  job) and compares the next with it when that is the one the editors hold (`DeriveTags`, `Derived.diff`); the hub then sends a `derived_patch`
+  (`packDerivedPatch`): only the box where the layers changed, the rivers, and what to paint again; the whole frame whenever it isn't sure (another
+  number of planes, a result it didn't keep, an editor joining). The editor writes it into the layers it holds (`applyDerivedPatch`, or
+  `applyDerivedPatchPacked` into a whole frame still waiting) as a new set of layers (so the lava is worked out again).
+- **What a changed river needs painted again** (found while measuring step 7): after one sculpt stroke the layers changed in 2% of a 2048 map, but
+  the repaint box was 53%: a river's width is scaled by the whole map's runoff, so every river's width moved by about 0.01 px and counted as changed.
+  Now (`derivedChanges`) a river is matched by its head and counts from its first changed point to its end (its streaks follow the distance from
+  the head), and width changes under `RIVER_WIDTH_UNSEEN` (0.05 px) on an unchanged course don't count: measured, that leaves about 60 edge pixels
+  of a 2048 map up to 17 shades off, and 4,000 by 1 or 2, until that part is next painted. One stroke's repaint went from 53% of the map to 17%.
+
+| After a sculpt stroke (2048 map) | Before | After |
+|---|---|---|
+| Climate sent to the editor, one stroke | 42 MB | about 0.5 MB (the layers' box, 2% of the map) |
+| ... three strokes of `pnpm bench:brush` | 42 MB | 4 MB |
+| Painted again, one stroke | 53% of the map | 17% |
+
+- **Step 9, the climate and rivers worked out after a stroke** (2.4 s on a 2048 map, on the compute thread): profiled, the time is spread out (the
+  hollows filled and the flow traced 35%, the distances to the sea and land 15%, the rain shadow 13%, and a long tail). No exact quick win: a faster
+  queue for the hollow filling would take equal cells in another order and add the flow up in another order (rivers could move a cell), and the
+  distance transform is already linear (its time is reading the map down its columns). Reworking only the rivers near an edit stays a bigger piece
+  of work to plan with the person.
+- Step 10 (the dab drawn by the editor at once) isn't needed: the server's part of a dab is under 4 ms.
 
 7. **Send only what changed of the climate frame**: the planes and the box that differ (usually a few MB at most instead of 42), and let the editor skip
    its own comparison for them.

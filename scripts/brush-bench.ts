@@ -3,8 +3,8 @@
 // planes, the frame sent to the editor, finding what changed, and a whole-map repaint. Times in ms (median of the runs). docs/BRUSH-SPEED.md has the
 // numbers from 2026-11-26 and the plan they led to. (A 2048 map needs a few GB: NODE_OPTIONS=--max-old-space-size=8192 if it runs out.)
 import {
-  MapSession, PaintEngine, buildClimateNoise, buildNoiseCache, computeDerived, createDoc, decodeRealmCells, derivedChange, encodeRealmCells, generateTerrain,
-  groundCode, groundGridOf, groundPaintPlanes, packDerived, paintRealmCells, renderPainted, cropGroundPlanes, groundPlanesBox,
+  MapSession, PaintEngine, buildClimateNoise, buildNoiseCache, computeDerived, createDoc, decodeRealmCells, derivedChange, derivedChanges, encodeRealmCells, generateTerrain,
+  groundCode, groundGridOf, groundPaintPlanes, packDerived, paintRealmCells, renderPainted, cropGroundPlanes, groundPlanesBox, derivedPlaneCount, packDerivedPatch,
 } from "../packages/core/src/index.ts";
 import { type Waiting, addRect } from "../apps/editor/src/rectQueue.ts";
 
@@ -50,6 +50,11 @@ for (const r of [20, 60, 150]) {
   session.commit();
   out[`sculpt_dab_r${r}`] = Math.round(med(t) * 10) / 10;
 }
+// stage 3: the climate after those strokes, sent as only the part that changed (a derived_patch) instead of the whole frame
+const d2 = computeDerived(doc, cn, 1);
+const ch = derivedChanges(d1, d2);
+out.climate_patch_MB = ch.planes === "none" ? 0 : ch.planes === "all" ? out.frame_MB : Math.round((packDerivedPatch(d2, N, ch.planes, derivedPlaneCount(d2)).byteLength / 1e6) * 100) / 100;
+out.repaint_after_strokes_percent = ch.repaint === "none" ? 0 : ch.repaint === "all" ? 100 : Math.round((ch.repaint.w * ch.repaint.h * 100) / (N * N));
 
 // painting the patch a dab changed (what the editor's paint worker does for each dab)
 const eng = new PaintEngine(N, N, doc.height.data);

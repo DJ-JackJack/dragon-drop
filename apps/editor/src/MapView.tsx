@@ -680,11 +680,29 @@ export function MapView({ meta, tool, brush, showGrid, onShowGrid, hillshade, sm
     const v = paintView();
     if (v) clientRef.current?.derived(frame, v);
   }), [requestDraw, paintView]);
+  // only part of the climate layers changed (a sculpt stroke's climate worked out again): that part goes to the paint worker, the rivers are drawn again
+  useEffect(() => store.onDerivedPatch((p) => {
+    buildRivers();
+    requestDraw();
+    const v = paintView();
+    if (v) clientRef.current?.derivedPatch(p, v);
+  }), [requestDraw, paintView]);
   // after a Ground stroke only the painted ground changed: that box goes to the paint worker
   useEffect(() => store.onGround((r, planes) => {
     const v = paintView();
     if (v) clientRef.current?.ground(r, planes, v);
   }), [paintView]);
+  // in the Painted style a Ground stroke is painted into the map as it is painted (the worker works out the ground under the brush); its preview ends
+  // once the painting comes back from the server
+  useEffect(() => {
+    const painted = (meta?.style ?? "painted") === "painted";
+    groundCtl.setPreview(painted ? {
+      show: (g, cells, r) => { const v = paintView(); if (v) clientRef.current?.groundPreview(g, cells, r, v); },
+      end: () => clientRef.current?.groundPreviewEnd(),
+    } : null);
+    return () => groundCtl.setPreview(null);
+  }, [meta?.style, paintView]);
+  useEffect(() => { groundCtl.paintingArrived(); }, [features]);
   useEffect(() => store.onPatch((r, why) => {
     const c = clientRef.current, hf = store.heights, v = paintView();
     if (why === "snapshot") { buildRivers(); openMap(); return; }

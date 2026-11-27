@@ -10,6 +10,9 @@
  *    them, which makes the result exactly the one-shot render (and a lot cheaper than blurring each band with its own margin).
  *  - Until the painted style is ready (its noise and climate layers), slices() gives a quick blocky relief preview.
  */
+import { fillGroundPlanes, groundPrep } from "./groundPaint.ts";
+import { applyDerivedPatch } from "./protocol.ts";
+import type { RiverPath } from "./hydrology.ts";
 import type { Derived } from "./climate.ts";
 import { type DerivedChange, derivedChange } from "./derivedDiff.ts";
 import { HeightField, type MapDoc, type MapMeta } from "./doc.ts";
@@ -76,11 +79,41 @@ export class PaintEngine {
     if (!d) return false;
     const n = this.W * this.H, k = rect.w * rect.h;
     if (!d.ground || !d.groundW) { d.ground = new Uint8Array(n); d.groundW = new Uint8Array(n); }
+    // (true only if something changed: the server's planes after a stroke shown as it was painted are usually what is here already)
+    let changed = false;
     for (let y = 0; y < rect.h; y++) {
       const to = (rect.y + y) * this.W + rect.x;
+      for (let x = 0; x < rect.w && !changed; x++) changed = d.ground[to + x] !== planes[y * rect.w + x] || d.groundW[to + x] !== planes[k + y * rect.w + x];
       d.ground.set(planes.subarray(y * rect.w, (y + 1) * rect.w), to);
       d.groundW.set(planes.subarray(k + y * rect.w, k + (y + 1) * rect.w), to);
     }
+    if (changed) this.ink = null;
+    return changed;
+  }
+
+  /**
+   * A climate patch (`derived_patch`): only `rect` of each layer changed, written in place, with the new rivers. The layers become a new set (the same
+   * planes), so what is kept per set (the lava flows, the ink symbols) is worked out again. Null when it can't be applied (no layers, or fewer planes):
+   * the caller then waits for a whole frame. Otherwise what to repaint.
+   */
+  applyDerivedPatch(rect: Rect, payload: Uint8Array, planes: number, seq: number, rivers: RiverPath[], repaint: Rect | null): DerivedChange | null {
+    const d = this.derived;
+    if (!d || !applyDerivedPatch(d, this.W, rect, payload, planes)) return null;
+    this.derived = { ...d, seq, rivers };
+    this.ink = null;
+    return repaint && repaint.w * repaint.h > 0 ? repaint : "none";
+  }
+
+  /**
+   * A Ground stroke being painted: the painted ground worked out here for `rect` from the stroke's cells (the editor's copy), so the stroke shows in the
+   * picture as it is painted. The same numbers the server works out when the stroke ends. False when there are no climate layers yet.
+   */
+  previewGround(grid: { w: number; h: number; scale: number }, cells: Uint8Array, rect: Rect): boolean {
+    const d = this.derived;
+    if (!d) return false;
+    const n = this.W * this.H;
+    if (!d.ground || !d.groundW) { d.ground = new Uint8Array(n); d.groundW = new Uint8Array(n); }
+    fillGroundPlanes(this.W, this.H, grid, cells, groundPrep(grid, cells), rect, d.ground, d.groundW);
     this.ink = null;
     return true;
   }

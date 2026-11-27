@@ -19,6 +19,7 @@ import {
   surveyRoute, playerView, type PrintOptions, MAX_PRINT_PAGES, boxResize, describePlan, inkSaver, planPrint, printPages, writePdf,
   groundHex, groundMaterialId, groundSamplePoints, type sampleGroundColours, MATERIALS, groundTextures,
   type Units, DEFAULT_UNITS, cleanUnits, unitsFor, fmtDist, type GroundPlanes, cropGroundPlanes,
+  type DerivedChange, derivedPlaneCount, packDerivedPatch,
 } from "@mapmaker/core";
 import { type ToolContext, encodeJpeg, encodePng, encodePngRgba } from "@mapmaker/tools";
 import { type ChatState, type ModelCall, ChatAgent } from "./agent.ts";
@@ -111,6 +112,12 @@ interface OpenProject {
   groundApplied: number;
   /** The painted-ground update in progress, which a request for the climate layers waits for (so get_selection right after paint_biome sees it). */
   groundJob: Promise<void> | null;
+  /**
+   * The compute thread's tag for `derived` (it compares the next result with it), and how many planes the last climate frame broadcast held: a
+   * `derived_patch` is sent only when the editors hold exactly that result, with as many planes (docs/BRUSH-SPEED.md, stage 3).
+   */
+  derivedTag: string | null;
+  sentPlanes: number;
   /** Meta settings the climate and server render depend on, as last seen. */
   metaKey: string;
   /** The river and lake names as last seen (a change is sent to the editors), and how the latest rivers join up (waterNames.ts). */
@@ -413,7 +420,7 @@ export class Hub {
         id, session, levels, runtime, levelsDirty: false, agent, saveTimer: null, dirty: false, saving: Promise.resolve(), saveFailures: 0, lastAutoBackup: await this.store.lastAutoCheckpointTime(id),
         derived: null, derivedVersion: -1, deriving: null, derivingVersion: -1, contentVersion: 0, derivedTimer: null,
         regionsKey: JSON.stringify([doc.features?.regions ?? [], resolveRiverSources(doc.features)]),
-        groundKey: JSON.stringify(doc.features?.groundCells ?? null), groundVersion: 0, groundApplied: 0, groundJob: null,
+        groundKey: JSON.stringify(doc.features?.groundCells ?? null), groundVersion: 0, groundApplied: 0, groundJob: null, derivedTag: null, sentPlanes: 0,
         metaKey: JSON.stringify([doc.meta.seaLevel, doc.meta.climate, doc.meta.style]),
         waterKey: JSON.stringify(doc.features?.waterNames ?? []), net: null,
       };
@@ -1153,14 +1160,18 @@ export class Hub {
     if (op.session.inTransaction && !force) return op.derived; // mid-brush-stroke: wait for the stroke to end
     if (op.deriving && op.derivingVersion === op.contentVersion) return op.deriving;
     const version = op.contentVersion, groundAt = op.groundVersion;
-    const job = this.compute.derive(op.session.doc, version).then((d) => {
+    const tags = { tag: `d${++this.deriveCount}`, diffWith: op.derivedTag };
+    const job = this.compute.derive(op.session.doc, version, tags).then((d) => {
       // (painted ground worked out since this job started is newer than what it brings: keep that)
       if (op.groundApplied > groundAt && op.derived) d = { ...d, ground: op.derived.ground, groundW: op.derived.groundW };
       if (version > op.derivedVersion) {
+        // what changed, if it was compared with what the editors hold now (else the whole frame)
+        const diff = d.diff && tags.diffWith && d.diff.from === op.derivedTag ? d.diff : null;
         op.derived = d;
         op.derivedVersion = version;
+        op.derivedTag = tags.tag;
         if (this.open === op) {
-          const frame = this.derivedFrame(op);
+          const frame = this.derivedFrame(op, diff ?? "all");
           for (const c of this.clients) if (c.readyState === c.OPEN) c.send(frame);
           this.broadcast({ t: "derived_ready", projectId: op.id, version });
           this.sendWater(op);
@@ -1344,8 +1355,21 @@ export class Hub {
     return { change: res.seq, done: r.done, cells: r.cells, depthM: r.depthM, cutM: r.cutM, rect };
   }
 
-  private derivedFrame(op: OpenProject): ArrayBuffer {
-    const d = op.derived!;
+  /**
+   * The climate frame for every editor: only the layers' changed box (`diff.planes`, from the compute thread), with what to paint again (`diff.change`),
+   * when the editors hold the result it was compared with, with as many planes, and the box is less than most of the map; else the whole layers.
+   * `diff` omitted: the whole (one editor joining).
+   */
+  private derivedFrame(op: OpenProject, diff?: { change: DerivedChange; planes: DerivedChange } | "all"): ArrayBuffer {
+    const d = op.derived!, n = derivedPlaneCount(d);
+    if (diff && diff !== "all" && diff.planes !== "all" && diff.change !== "all" && n === op.sentPlanes) {
+      const box = diff.planes === "none" ? { x: 0, y: 0, w: 0, h: 0 } : diff.planes;
+      if (box.w * box.h <= 0.6 * d.W * d.H) {
+        return encodeFrame({ t: "derived_patch", projectId: op.id, rect: box, seq: d.seq, rivers: d.rivers, size: { w: d.W, h: d.H }, planes: n, ...(diff.change !== "none" && { repaint: diff.change }) },
+          packDerivedPatch(d, d.W, box, n));
+      }
+    }
+    if (diff) op.sentPlanes = n; // (a frame for every editor)
     return encodeFrame({ t: "derived", projectId: op.id, rect: { x: 0, y: 0, w: d.W, h: d.H }, seq: d.seq, rivers: d.rivers }, packDerived(d));
   }
 
@@ -1583,6 +1607,9 @@ export class Hub {
    * the end of its session), another map opens, the DM stops it, or ALLOW_ALL_MAX_MS pass. What Undo can't take back is always asked.
    */
   private allowAll: { via: "chat" | "mcp"; until: number; timer: ReturnType<typeof setTimeout> } | null = null;
+
+  /** Climate results asked of the compute thread, to tag each (stage 3 of docs/BRUSH-SPEED.md). */
+  private deriveCount = 0;
 
   /** Settings' measurement system, as the editor said (units_pref): Claude talks in it on maps without their own (core units.ts). */
   unitsPref: Units = DEFAULT_UNITS;

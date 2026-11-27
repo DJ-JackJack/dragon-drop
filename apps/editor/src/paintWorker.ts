@@ -14,6 +14,11 @@ export type PaintIn =
   | { t: "patch"; gen: number; rect: Rect; data: Float32Array; view: PaintView }
   /** A box of the ground painted by hand after a Ground stroke (code then weight): only that part of the climate layers changed. */
   | { t: "ground"; gen: number; rect: Rect; planes: Uint8Array; view: PaintView }
+  /** A Ground stroke being painted (the stroke's cells so far): its painted ground worked out here for `rect`, until its edit comes back (`groundPreviewEnd`). */
+  | { t: "groundPreview"; gen: number; grid: { w: number; h: number; scale: number }; cells: Uint8Array; rect: Rect; view: PaintView }
+  | { t: "groundPreviewEnd"; gen: number }
+  /** Only part of the climate layers changed (a `derived_patch` frame): `rect` of each of `planes` layers, and the rivers. */
+  | { t: "derivedPatch"; gen: number; rect: Rect; planes: number; payload: Uint8Array; seq: number; rivers: RiverPath[]; repaint: Rect | null; view: PaintView }
   /** A climate frame as received from the server: the layers start at `offset`. */
   | { t: "derived"; gen: number; buf: ArrayBuffer; offset: number; length: number; W: number; H: number; seq: number; rivers: RiverPath[]; view: PaintView }
   /** Repaint an area, or the whole map (rect null) after a change of style or settings. */
@@ -79,6 +84,18 @@ function dropWaiting() {
   if (flushTimer) { clearTimeout(flushTimer); flushTimer = 0; }
 }
 
+// A Ground stroke shown as it is painted: its cells and the box it has covered, worked out again over any climate layers or painted ground that arrive
+// before its edit is back (they would bring the painting as it was before the stroke).
+let preview: { grid: { w: number; h: number; scale: number }; cells: Uint8Array; rect: Rect } | null = null;
+const unionRect = (a: Rect, b: Rect): Rect => {
+  const x = Math.min(a.x, b.x), y = Math.min(a.y, b.y);
+  return { x, y, w: Math.max(a.x + a.w, b.x + b.w) - x, h: Math.max(a.y + a.h, b.y + b.h) - y };
+};
+function reapplyPreview() {
+  if (!engine || !preview) return;
+  if (engine.previewGround(preview.grid, preview.cells, preview.rect)) queueTile(grow(preview.rect));
+}
+
 /** Repaint the whole map band by band; a newer request (or a new map) cancels this one. */
 async function runFull() {
   if (!engine || !view) return;
@@ -121,6 +138,7 @@ self.onmessage = (e: MessageEvent<PaintIn>) => {
   if (m.t === "init") {
     gen = m.gen; view = m.view; token++; running = false; lastStatus = undefined;
     dropWaiting();
+    preview = null;
     engine = new PaintEngine(m.W, m.H, m.heights);
     void runFull(); // not ready for the painted style yet, so this is the quick preview
     void loadNoise(m.gen, m.noiseQuery);
@@ -143,14 +161,36 @@ self.onmessage = (e: MessageEvent<PaintIn>) => {
       break;
     }
     case "ground": {
-      if (!engine.setGroundRect(m.rect, m.planes) || !engine.noise) { reportStatus(); break; }
+      const changed = engine.setGroundRect(m.rect, m.planes);
+      reapplyPreview(); // (a stroke still being painted stays as it is shown)
+      if (!changed || !engine.noise) { reportStatus(); break; }
       if (m.rect.w * m.rect.h > TILE_AREA_LIMIT) void runFull();
       else queueTile(grow(m.rect));
+      break;
+    }
+    case "groundPreview": {
+      preview = { grid: m.grid, cells: m.cells, rect: preview ? unionRect(preview.rect, m.rect) : m.rect };
+      if (engine.previewGround(m.grid, m.cells, m.rect) && engine.noise) queueTile(grow(m.rect));
+      break;
+    }
+    case "groundPreviewEnd": {
+      preview = null;
+      break;
+    }
+    case "derivedPatch": {
+      const change = engine.applyDerivedPatch(m.rect, m.payload, m.planes, m.seq, m.rivers, m.repaint);
+      if (change === null) break; // (the next whole frame brings it)
+      reapplyPreview();
+      if (!engine.noise) { reportStatus(); break; }
+      if (change === "all" || (change !== "none" && change.w * change.h > TILE_AREA_LIMIT)) void runFull();
+      else if (change !== "none") queueTile(grow(change));
+      else reportStatus();
       break;
     }
     case "derived": {
       let change;
       try { change = engine.setDerived(unpackDerived(new Uint8Array(m.buf, m.offset, m.length), m.W, m.H, m.seq, m.rivers)); } catch { break; }
+      reapplyPreview(); // (a Ground stroke still being painted stays as it is shown)
       if (!engine.noise) { reportStatus(); break; } // the painted style comes when the noise does
       if (change === "all" || (change !== "none" && change.w * change.h > TILE_AREA_LIMIT)) void runFull();
       else if (change !== "none") queueTile(grow(change)); // (a pass in progress paints the rest with the new layers)

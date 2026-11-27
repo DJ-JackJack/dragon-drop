@@ -1,10 +1,12 @@
 /**
  * The Ground tool on world maps (biome brushes; core groundPaint.ts): its settings (which ground, paint or erase, brush size, land only) and the stroke being
- * painted. As with the Realm tool, a stroke paints into a copy of the painting as the mouse moves (drawn as a wash on top, `draw`), and is sent as one edit
- * when the mouse is let go; the map is painted again once the server has worked the new painting out.
+ * painted. As with the Realm tool, a stroke paints into a copy of the painting as the mouse moves, and is sent as one edit when the mouse is let go. In the
+ * Painted style the stroke shows as the ground itself while it is painted: once a frame its cells go to the paint worker, which works out the painted
+ * ground under the brush exactly as the server will (`setPreview`; docs/BRUSH-SPEED.md, stage 3); in the other styles (where painted ground doesn't show)
+ * it is a wash on top (`draw`).
  */
 import { useSyncExternalStore } from "react";
-import { GROUND_INFO, type RealmGrid, decodeRealmCells, encodeRealmCells, groundCode, groundGridOf, paintRealmCells } from "@mapmaker/core";
+import { GROUND_INFO, type RealmGrid, type Rect, decodeRealmCells, encodeRealmCells, groundCode, groundGridOf, groundReach, paintRealmCells } from "@mapmaker/core";
 import { store } from "./store.ts";
 
 export interface GroundSettings {
@@ -36,6 +38,20 @@ export const groundInfo = (id: string | null) => GROUND_INFO.find((g) => g.id ==
 interface Stroke { grid: RealmGrid; cells: Uint8Array; changed: number; last: { x: number; y: number }; preview: HTMLCanvasElement; rgb: [number, number, number] | null; label: string }
 let stroke: Stroke | null = null;
 
+/** Where a stroke's cells go to be shown as painted ground (the map view sets it in the Painted style), and the box changed since they last went. */
+export interface GroundPreviewSink { show(grid: { w: number; h: number; scale: number }, cells: Uint8Array, rect: Rect): void; end(): void }
+let sink: GroundPreviewSink | null = null;
+let dirty: Rect | null = null, frame = 0;
+/** (the stroke's edit is on its way: the preview ends once the painting comes back from the server) */
+let awaitingEdit = false;
+function sendPreview() {
+  frame = 0;
+  if (!stroke || !sink || !dirty) { dirty = null; return; }
+  const g = stroke.grid;
+  sink.show({ w: g.w, h: g.h, scale: g.scale }, stroke.cells.slice(), dirty);
+  dirty = null;
+}
+
 export const groundCtl = {
   get state() { return state; },
   set(p: Partial<GroundSettings>) {
@@ -44,6 +60,15 @@ export const groundCtl = {
     for (const l of listeners) l();
   },
   subscribe(l: () => void) { listeners.add(l); return () => { listeners.delete(l); }; },
+  /** The map view: where a stroke's cells go to be painted as they are painted (null: the wash on top). */
+  setPreview(s: GroundPreviewSink | null) {
+    if (sink && sink !== s) sink.end();
+    sink = s;
+  },
+  /** The painting came back from the server (a features message): a stroke sent before it is shown as the server has it now. */
+  paintingArrived() {
+    if (awaitingEdit && !stroke) { awaitingEdit = false; sink?.end(); }
+  },
 
   /** The mouse went down with the Ground tool (map px): starts a stroke, or says why not. */
   down(m: { x: number; y: number }): string | null {
@@ -77,19 +102,30 @@ export const groundCtl = {
     const c = s.preview.getContext("2d")!;
     const x0 = Math.max(0, Math.floor((m.x - state.radius) / g.scale)), x1 = Math.min(g.w - 1, Math.ceil((m.x + state.radius) / g.scale));
     const y0 = Math.max(0, Math.floor((m.y - state.radius) / g.scale)), y1 = Math.min(g.h - 1, Math.ceil((m.y + state.radius) / g.scale));
+    let cx0 = Infinity, cy0 = Infinity, cx1 = -1, cy1 = -1;
     for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
       const k = y * g.w + x;
       if (s.cells[k] === before[k]) continue;
       c.clearRect(x, y, 1, 1);
       c.fillStyle = s.cells[k] && s.rgb ? `rgba(${s.rgb[0]}, ${s.rgb[1]}, ${s.rgb[2]}, 0.7)` : "rgba(10, 10, 14, 0.4)";
       c.fillRect(x, y, 1, 1);
+      if (x < cx0) cx0 = x; if (x > cx1) cx1 = x; if (y < cy0) cy0 = y; if (y > cy1) cy1 = y;
+    }
+    // the painted ground under the brush, once a frame (the box the changed cells reach: a pixel is worked out from the cells round it)
+    if (sink && cx1 >= 0) {
+      const m2 = groundReach(g.scale), r: Rect = { x: cx0 * g.scale - m2, y: cy0 * g.scale - m2, w: (cx1 - cx0 + 1) * g.scale + 2 * m2, h: (cy1 - cy0 + 1) * g.scale + 2 * m2 };
+      if (dirty) { const x = Math.min(dirty.x, r.x), y = Math.min(dirty.y, r.y); dirty = { x, y, w: Math.max(dirty.x + dirty.w, r.x + r.w) - x, h: Math.max(dirty.y + dirty.h, r.y + r.h) - y }; }
+      else dirty = r;
+      if (!frame) frame = requestAnimationFrame(sendPreview);
     }
   },
   /** The mouse was let go: the stroke becomes one edit (the painting cleared when nothing is left painted). */
   up() {
     const s = stroke;
+    if (frame) { cancelAnimationFrame(frame); sendPreview(); } // (the last of the stroke)
     stroke = null;
-    if (!s || !s.changed) return;
+    if (!s || !s.changed) { sink?.end(); return; }
+    awaitingEdit = true;
     const any = s.cells.some((v) => v);
     store.send({ t: "cmd", cmd: { op: "features", patch: { setGroundCells: any ? encodeRealmCells(s.grid, s.cells) : null } }, label: s.label });
   },
@@ -100,7 +136,7 @@ export const groundCtl = {
   get painting() { return !!stroke; },
   /** The stroke so far, over the map. */
   draw(ctx: CanvasRenderingContext2D, v: { scale: number; ox: number; oy: number }) {
-    if (!stroke) return;
+    if (!stroke || sink) return; // (in the Painted style the stroke is painted into the map itself)
     const g = stroke.grid;
     ctx.save();
     ctx.imageSmoothingEnabled = false;
