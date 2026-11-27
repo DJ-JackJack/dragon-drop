@@ -41,7 +41,7 @@ Stage 3 of the speed plan below (`docs/BRUSH-SPEED.md`), the other two 0.1.13 pl
 
 Stages 1 and 2 of the speed plan (ticked below, under 0.1.15's fixes), released on the person's "Release 0.1.16".
 
-- [ ] **The release of 0.1.16**: release notes (faster brushes), `selling-prep` fast-forwarded onto `main` and pushed, a green build, the tag `v0.1.16`, the notes on the Release with the installer's SHA-256 hash.
+- [x] **The release of 0.1.16**: release notes (faster brushes), `selling-prep` fast-forwarded onto `main` and pushed, a green build, the tag `v0.1.16`, the notes on the Release with the installer's SHA-256 hash *(2026-11-26; the notes went on after a power outage here, the release itself having finished on GitHub)*
 - [ ] The person: update to 0.1.16 and try a big sculpt brush and the Ground brush on a big map: does the picture keep up with the mouse now?
 
 ## Release 0.1.15 (2026-11-26)
