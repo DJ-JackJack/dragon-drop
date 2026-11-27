@@ -108,6 +108,7 @@ per-pixel loop and the grounds' textures; the blur's margin (3 sigma, 87 px on a
   Now (`derivedChanges`) a river is matched by its head and counts from its first changed point to its end (its streaks follow the distance from
   the head), and width changes under `RIVER_WIDTH_UNSEEN` (0.05 px) on an unchanged course don't count: measured, that leaves about 60 edge pixels
   of a 2048 map up to 17 shades off, and 4,000 by 1 or 2, until that part is next painted. One stroke's repaint went from 53% of the map to 17%.
+  The person chose to keep this tolerance rather than repaint exactly (2026-11-26).
 
 | After a sculpt stroke (2048 map) | Before | After |
 |---|---|---|
