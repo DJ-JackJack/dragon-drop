@@ -7,6 +7,7 @@ import { type RefInfo, REFERENCE_PICTURE_ACCEPT, REFERENCE_PICTURE_MAX_BYTES } f
 import { ask, confirmBox } from "./dialogs.tsx";
 import { store } from "./store.ts";
 import { forAssistant } from "./assistantName.ts";
+import { SideBySide } from "./MapActions.tsx";
 
 const size = (n: number) => (n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
 const describe = (r: RefInfo) => `${r.w && r.h ? `${r.w} × ${r.h} px · ` : ""}${size(r.bytes)}`;
@@ -33,6 +34,7 @@ export function References({ refs, worldMap, addedAt, tracing, onTrace, onStopTr
   const input = useRef<HTMLInputElement>(null);
   const section = useRef<HTMLElement>(null);
   const [viewing, setViewing] = useState<RefInfo | null>(null);
+  const [side, setSide] = useState<RefInfo | null>(null);
   useEffect(() => { if (addedAt) section.current?.scrollIntoView({ block: "nearest", behavior: "smooth" }); }, [addedAt]);
   useEffect(() => { if (viewing && !refs.some((r) => r.name === viewing.name)) setViewing(null); }, [refs, viewing]);
 
@@ -71,6 +73,7 @@ export function References({ refs, worldMap, addedAt, tracing, onTrace, onStopTr
                   {tracing === r.name
                     ? <button className="on" onClick={() => onStopTrace()} title="Take this picture off the map (it stays here; Undo brings it back). Line it up with the trace bar under the map." data-testid="ref-trace-stop">Stop tracing</button>
                     : <button onClick={() => onTrace(r)} title="Lay this picture over the map, see-through, to redraw the map on top of it" data-testid="ref-trace">Trace over map</button>}
+                  <button onClick={() => setSide(r)} title="This picture next to the map as it is now, to see how closely the map follows it" data-testid="ref-side">Side by side</button>
                   {worldMap && <button onClick={() => onMakeTerrain(r)} title="Turn this drawing into terrain" data-testid="sketch-open">Make terrain…</button>}
                   {onAskClaude && <button onClick={() => onAskClaude(r)} title="Ask Claude Code, in the terminal panel, about this picture" data-testid="ref-ask">Ask Claude…</button>}
                   <button onClick={() => rename(r)} data-testid="ref-rename">Rename</button>
@@ -83,6 +86,7 @@ export function References({ refs, worldMap, addedAt, tracing, onTrace, onStopTr
         </>
       )}
       {viewing && <PictureViewer r={viewing} onClose={() => setViewing(null)} />}
+      {side && store.state.meta && <SideBySide meta={store.state.meta} picture={side.url} name={side.name} onClose={() => setSide(null)} />}
     </section>
   );
 }

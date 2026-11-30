@@ -7,8 +7,9 @@
 import { useState, useSyncExternalStore } from "react";
 import {
   type Copyable, type MapDoc, type MapMeta, type MapStreet, type ProjectInfo, type SelectableShape, type StreetCharacterId,
-  cleanBuilding, findOuterCoasts, findStraits, fromM, lenUnit, newFeatureId, planFrontage, reefsAcrossStraits, reefsAlongCoasts, selectionShape, toM,
+  cleanBuilding, findOuterCoasts, findStraits, fromM, gazetteerTable, lenUnit, newFeatureId, planFrontage, reefsAcrossStraits, reefsAlongCoasts, selectionShape, toM,
 } from "@mapmaker/core";
+import { downloadBlob } from "./exportMap.ts";
 import { confirmBox } from "./dialogs.tsx";
 import type { LineAction } from "./lineUi.ts";
 import { roofChoiceFor } from "./roofAssetsClient.ts";
@@ -218,6 +219,73 @@ export function LineWithHouses({ streets }: { streets: MapStreet[] }) {
         </label>
       )}
       <div className="row"><button onClick={go} data-testid="city-line-houses-go">Line with houses</button></div>
+    </div>
+  );
+}
+
+/** The Export dialog's gazetteer: every named place as a table (Markdown text), in the map's units (core gazetteerTable, the same as the AI's export_gazetteer). */
+export function GazetteerButton({ meta }: { meta: MapMeta }) {
+  const places = useSyncExternalStore(store.subscribe, () => store.getState().features.places);
+  const u = useMapUnits();
+  const go = () => {
+    const table = gazetteerTable(places, meta.kmPerPx, u);
+    const name = meta.name.replace(/[^\w\- ]+/g, "").trim() || "map";
+    downloadBlob(new Blob([`# ${meta.name}: gazetteer\n\n${table}\n`], { type: "text/markdown" }), `${name} gazetteer.md`);
+  };
+  return (
+    <p className="row">
+      <button onClick={go} disabled={!places.length} data-testid="export-gazetteer" title="Every named place as a table: its kind, where it is and your notes (a Markdown text file, to read or paste into your own notes)">Download the gazetteer</button>
+      <span className="muted">{places.length ? `${places.length} place${places.length === 1 ? "" : "s"}, as a text table` : "No places yet"}</span>
+    </p>
+  );
+}
+
+/** A reference picture next to the map as it is now (the AI's compare_to_reference, side by side; Trace over map lays it over the map instead). */
+export function SideBySide({ meta, picture, name, onClose }: { meta: MapMeta; picture: string; name: string; onClose: () => void }) {
+  const [at] = useState(() => Date.now());
+  return (
+    <div className="modal-back" onMouseDown={onClose} onKeyDown={(e) => e.key === "Escape" && onClose()}>
+      <div className="modal side-by-side" role="dialog" aria-modal="true" data-testid="ref-side-dialog" onMouseDown={(e) => e.stopPropagation()}>
+        <h2>{name} beside the map</h2>
+        <div className="side-pair">
+          <figure><img src={picture} alt={name} /><figcaption className="muted">{name}</figcaption></figure>
+          <figure><img src={`/api/projects/${encodeURIComponent(meta.id)}/picture.jpg?max=1200&v=${at}`} alt={meta.name} data-testid="ref-side-map" /><figcaption className="muted">{meta.name}, as it is now</figcaption></figure>
+        </div>
+        <p className="muted">To lay the picture over the map instead, see-through, and line it up: Trace over map.</p>
+        <div className="row end"><button className="primary" onClick={onClose} autoFocus data-testid="ref-side-close">Close</button></div>
+      </div>
+    </div>
+  );
+}
+
+/** Other maps: where this map lies on a map it is linked to (the AI's where_on_map), and opening that map there. */
+export function WhereItLies({ meta, projects }: { meta: MapMeta; projects: ProjectInfo[] }) {
+  const where = useSyncExternalStore(store.subscribe, () => store.getState().where);
+  const links = [meta.parent, meta.origin, meta.copiedFrom].flatMap((l) => (l && projects.some((p) => p.id === l.id) ? [{ id: l.id, name: l.name }] : []));
+  const seen = new Set<string>(), linked = links.filter((l) => !seen.has(l.id) && seen.add(l.id));
+  if (!linked.length) return null;
+  const r1 = (n: number) => (Math.abs(n) >= 100 ? Math.round(n) : Math.round(n * 10) / 10).toLocaleString();
+  const open = (w: NonNullable<typeof where>) => {
+    const pad = Math.max(w.rect.w, w.rect.h) * 0.5 + 1;
+    store.pendingFocus = { map: w.map, box: { x0: w.rect.x - pad, y0: w.rect.y - pad, x1: w.rect.x + w.rect.w + pad, y1: w.rect.y + w.rect.h + pad }, ...(w.units === "map px" && { area: w.rect }) };
+    store.send({ t: "open_project", id: w.map });
+  };
+  return (
+    <div className="where-lies" data-testid="where-lies">
+      {linked.map((l) => {
+        const w = where && where.map === l.id ? where : null;
+        return (
+          <div key={l.id} className="where-row">
+            <button onClick={() => store.send({ t: "where_on_map", map: l.id })} title={`Where ${meta.name} lies on ${l.name}`} data-testid="where-ask">Where it lies on {l.name}</button>
+            {w && (
+              <p className="muted" data-testid="where-answer">
+                Its middle is at {r1(w.middle.x)}, {r1(w.middle.y)} ({w.units}) on {w.name}, covering {r1(w.rect.w)} × {r1(w.rect.h)}{w.inside ? "" : ", partly off that map"}.{" "}
+                <button className="link" onClick={() => open(w)} data-testid="where-open">Open {w.name} there</button>
+              </p>
+            )}
+          </div>
+        );
+      })}
     </div>
   );
 }

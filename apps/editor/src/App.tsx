@@ -27,6 +27,8 @@ import { PlayerScreenBox } from "./revealUi.tsx";
 import { cityLineActions, worldLineActions } from "./lineUi.ts";
 import { LineMakeOptions } from "./LineMakeOptions.tsx";
 import { AreaMakeOptions, worldAreaActions } from "./MapActions.tsx";
+import { NotesPanel } from "./MapNotes.tsx";
+import { focusBus } from "./focusBus.ts";
 import { recallTool, rememberTool } from "./viewMemory.ts";
 import { FindAnything } from "./FindAnything.tsx";
 import { CheckMapBox } from "./CheckMap.tsx";
@@ -139,6 +141,17 @@ export function App() {
   const isBattle = s.meta?.kind === "battle";
   const isCity = s.meta?.kind === "city";
   const isWorld = !isBattle && !isCity;
+  // Other maps' "Open it there": once that map is open, bring the box into view (and on a world map select it)
+  useEffect(() => {
+    const p = store.pendingFocus, id = s.meta?.id;
+    if (!p || !id || p.map !== id) return;
+    store.pendingFocus = null;
+    const t = setTimeout(() => {
+      if (p.area) store.setSelection({ kind: "area", shape: { type: "rect", ...p.area } });
+      focusBus.show(p.box);
+    }, 400);
+    return () => clearTimeout(t);
+  }, [s.meta?.id]);
   // (a selected area, or a selected climate region: the selection bar's Make it for an area)
   const selArea = isWorld && s.selection && s.selection.kind !== "line" && s.selection.kind !== "point" ? selectionShape(s.selection, s.features) : null;
   const [cui, setCui] = useState<CityUi>(defaultCityUi);
@@ -219,7 +232,7 @@ export function App() {
   const [claudeOpen, setClaudeOpenState] = useState(() => flag("dd-claude-open"));
   const setMapOpen = useCallback((on: boolean) => { setMapOpenState(on); try { localStorage.setItem("dd-map-open", on ? "1" : "0"); } catch { /* private window */ } }, []);
   const setClaudeOpen = useCallback((on: boolean) => { setClaudeOpenState(on); try { localStorage.setItem("dd-claude-open", on ? "1" : "0"); } catch { /* private window */ } }, []);
-  const [mapTab, setMapTab] = useState<"map" | "objects" | "history" | "assets">("map");
+  const [mapTab, setMapTab] = useState<"map" | "objects" | "notes" | "history" | "assets">("map");
   const tabNow = mapTab === "assets" && !isBattle ? "map" : mapTab === "objects" && !isBattle && !isCity ? "map" : mapTab;
   // the tool rail with names under the pictures (the default), or pictures only (narrower); remembered
   const [railNames, setRailNames] = useState(() => flag("dd-rail-names"));
@@ -398,6 +411,7 @@ export function App() {
               <div className="tabs" role="tablist" aria-label="Map panel">
                 <button role="tab" aria-selected={tabNow === "map"} className={tabNow === "map" ? "on" : ""} onClick={() => setMapTab("map")} data-testid="mp-tab-map">Map</button>
                 {(isBattle || isCity) && <button role="tab" aria-selected={tabNow === "objects"} className={tabNow === "objects" ? "on" : ""} onClick={() => setMapTab("objects")} data-testid="mp-tab-objects">Objects</button>}
+                <button role="tab" aria-selected={tabNow === "notes"} className={tabNow === "notes" ? "on" : ""} onClick={() => setMapTab("notes")} title="Your notes on this map: what you have settled, measured facts, open questions" data-testid="mp-tab-notes">Notes</button>
                 <button role="tab" aria-selected={tabNow === "history"} className={tabNow === "history" ? "on" : ""} onClick={() => setMapTab("history")} data-testid="mp-tab-history">History</button>
                 {isBattle && <button role="tab" aria-selected={tabNow === "assets"} className={tabNow === "assets" ? "on" : ""} onClick={() => setMapTab("assets")} data-testid="tab-assets">Assets</button>}
               </div>
@@ -526,6 +540,9 @@ export function App() {
                       onPick={(id) => (isCity ? onCui({ selected: [id], tool: "select" }) : onBui({ selected: id, multi: [], tool: "select" }))}
                     />
                   )}
+                </div>
+                <div className={tabNow === "notes" ? "tab-on" : "tab-off"} data-testid="tab-body-notes">
+                  {s.meta && tabNow === "notes" && <NotesPanel meta={s.meta} />}
                 </div>
                 <div className={tabNow === "history" ? "tab-on" : "tab-off"} data-testid="tab-body-history">
           <section>

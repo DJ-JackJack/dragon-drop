@@ -266,6 +266,13 @@ button.small { font-size: 11.5px; padding: 3px 8px; white-space: nowrap; }
 .find-help { margin: 0; font-size: 11px; }
 .prep-pack { width: min(480px, calc(100vw - 32px)); box-sizing: border-box; }
 .prep-maps { display: flex; flex-direction: column; gap: 2px; max-height: 40vh; overflow: auto; }
+.notes-text { width: 100%; box-sizing: border-box; min-height: 260px; resize: vertical; font: inherit; line-height: 1.45; }
+.notes-parent { white-space: pre-wrap; font: inherit; max-height: 320px; overflow: auto; opacity: 0.85; }
+.modal.side-by-side { width: min(1400px, 94vw); max-width: none; }
+.side-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; align-items: start; }
+.side-pair figure { margin: 0; }
+.side-pair img { width: 100%; height: auto; max-height: 70vh; object-fit: contain; background: #111; }
+.where-lies .where-row { margin: 4px 0; }
 .copy-from .copy-what { display: grid; grid-template-columns: 1fr 1fr; gap: 2px 8px; margin: 4px 0; }
 .line-houses { margin-top: 8px; }
 .sel-make-opts { display: flex; gap: 6px 12px; align-items: center; flex-wrap: wrap; flex-basis: 100%; }

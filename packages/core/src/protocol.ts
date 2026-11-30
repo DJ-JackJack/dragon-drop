@@ -108,7 +108,7 @@ export const EDIT_MESSAGES = new Set([
   "checkpoint_save", "checkpoint_restore", "carve_valleys", "draw_river", "route_line", "paint_cells", "city_water", "picture_palette", "sketch_import", "selection",
   "level_set", "level_add", "level_update", "level_remove", "ref_rename", "ref_remove", "read_picture", "read_picture_as", "ground_from_picture", "compare_trace",
   "create_city_here", "create_battle_here", "create_battle_from_city", "create_regional", "regional_refresh", "duplicate_project", "chat_send",
-  "prefab_save", "prefab_place", "generate", "drain_lake", "restore_area", "copy_from_map", "route_street",
+  "prefab_save", "prefab_place", "generate", "drain_lake", "restore_area", "copy_from_map", "route_street", "brief_set",
 ]);
 
 export type ClientMsg =
@@ -189,6 +189,12 @@ export type ClientMsg =
   | { t: "copy_from_map"; map: string; what: string[]; area?: import("./geom.ts").Shape }
   /** A settlement street routed over the land between the points (metres): the Street tool's Follow the land. */
   | { t: "route_street"; points: [number, number][]; kind: string; bridge?: "auto" | "stone" | "wood" | "none"; id?: string }
+  /** The open map's notes (its brief): answered `brief`. */
+  | { t: "brief_get" }
+  /** The DM's notes saved (the whole text). Every editor is sent the new `brief`. */
+  | { t: "brief_set"; text: string }
+  /** Where the open map lies on a linked map (its id): answered `where`. */
+  | { t: "where_on_map"; map: string }
   /** Turn a reference image into terrain (replaces the whole map; a checkpoint is saved first). */
   | { t: "sketch_import"; ref: string; params: SketchParams }
   /**
@@ -316,6 +322,10 @@ export type ServerMsg =
   | { t: "ground_sampled"; colours?: Record<string, string>; samples?: Record<string, number>; error?: string }
   /** The trace picture's palette: swatches with their colour, share and spots (metres), or why it couldn't be read. */
   | { t: "palette"; swatches: { id: number; colour: string; share: number; spots: [number, number][] }[]; error?: string }
+  /** The open map's notes (brief.md), and a detail map's parent's notes (read-only here). Sent when asked and to every editor when they change. */
+  | { t: "brief"; map: string; text: string; parent?: { name: string; text: string } }
+  /** Where the open map lies on a linked map: the box it covers there and its middle, in that map's units. */
+  | { t: "where"; map: string; name: string; rect: { x: number; y: number; w: number; h: number }; middle: { x: number; y: number }; inside: boolean; units: string; how: string[] }
   /** Check my map's answer: the open map's likely problems, each with where it is and, where safe, a fix. */
   | { t: "map_checked"; problems: MapProblem[] }
   /** What `city_water` did, in numbers and words. */

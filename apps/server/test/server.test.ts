@@ -322,7 +322,7 @@ describe("M1 tools and derived layers", () => {
     await call("update_place", { place: "test harbour", x: 125, hide_marker: true });
     expect((await call("list_places"))[0].text).toContain("\"x\": 125");
     expect(hub.session.doc.features!.places[0].hideMarker).toBe(true);
-    expect((await call("export_gazetteer"))[0].text).toContain("| Test Harbour | port | (125, 140)");
+    expect((await call("export_gazetteer"))[0].text).toContain("| Test Harbour | Port | (125, 140)");
     await c.wait(() => c.msgs.some((m) => m.t === "features" && m.features.labels.length === 1 && m.features.places[0]?.x === 125));
     const prev = await call("render_preview", { max_size: 256 });
     expect(prev.some((b) => b.type === "image")).toBe(true);

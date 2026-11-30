@@ -4,6 +4,7 @@ import { type MapMeta, hasFurniture, hasGmOnly, planExport } from "@mapmaker/cor
 import { store } from "./store.ts";
 import { EXPORT_FACTORS, type ExportOptions, type ExportSource, downloadBlob, exportMap } from "./exportMap.ts";
 import { ExportLabelSize } from "./NameSize.tsx";
+import { GazetteerButton } from "./MapActions.tsx";
 
 export function ExportDialog({ meta, source, labelScale = 1, onClose }: { meta: MapMeta; source: () => ExportSource | null; labelScale?: number; onClose: () => void }) {
   const hasGrid = !!meta.grid && meta.grid.type !== "off";
@@ -68,6 +69,7 @@ export function ExportDialog({ meta, source, labelScale = 1, onClose }: { meta: 
           The terrain is enlarged from this map's own detail, so it gets softer above 2×. Rivers, names, roads, grids and the extras are drawn
           sharp at the full size. For sharper terrain, make a <b>Detail map</b> of the area and export that.
         </p>
+        <GazetteerButton meta={meta} />
         {error && <p className="error-text" data-testid="export-error">{error}</p>}
         <div className="row end">
           <button className="ghost" onClick={onClose} disabled={!!busy}>Cancel</button>

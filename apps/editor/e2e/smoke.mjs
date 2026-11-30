@@ -423,6 +423,26 @@ try {
     await page.getByTestId("export-dialog").waitFor({ state: "detached", timeout: 10000 });
     await page.getByTestId("label-size").fill("1");
   }
+  // the gazetteer from the Export dialog (every named place as a text table), with no AI
+  {
+    await page.getByTestId("export-button").click();
+    const [gz] = await Promise.all([page.waitForEvent("download", { timeout: 20000 }), page.getByTestId("export-gazetteer").click()]);
+    if (!/gazetteer\.md$/.test(gz.suggestedFilename())) fail(`unexpected gazetteer name ${gz.suggestedFilename()}`);
+    if (!/\| Name \| Kind \|/.test(readFileSync(await gz.path(), "utf8"))) fail("the gazetteer isn't a table of the places");
+    await page.getByTestId("export-dialog").getByRole("button", { name: "Cancel" }).click();
+    await page.getByTestId("export-dialog").waitFor({ state: "detached", timeout: 10000 });
+  }
+  // the Notes tab: the map's notes written and saved with no AI, and still there after switching tabs
+  {
+    await page.getByTestId("mp-tab-notes").click();
+    await page.getByTestId("notes-text").fill("# The Test Isles\n\n- Settled: the inner sea is calm.");
+    await page.getByTestId("notes-save").click();
+    await page.getByTestId("notes-saved").waitFor({ timeout: 10000 });
+    await page.getByTestId("mp-tab-map").click();
+    await page.getByTestId("mp-tab-notes").click();
+    await page.waitForFunction(() => document.querySelector('[data-testid="notes-text"]')?.value.includes("inner sea is calm"), null, { timeout: 10000 });
+    await page.getByTestId("mp-tab-map").click();
+  }
   // climate panel opens and shows its sliders
   await page.locator("details.climate").filter({ hasText: "Top edge latitude" }).locator("summary").click();
   await page.getByText(/^Snowline [\d,]+ ft/).waitFor(); // (Settings' imperial: heights in feet)
@@ -681,6 +701,15 @@ try {
   await page.getByTestId("regional").getByText("parent").click();
   await page.getByTestId("regional").getByText("Test Detail").waitFor({ timeout: 30000 });
 
+  // a reference picture side by side with the map as it is now
+  {
+    await page.getByTestId("ref-side").first().click();
+    await page.getByTestId("ref-side-dialog").waitFor({ timeout: 5000 });
+    await page.waitForFunction(() => { const i = document.querySelector('[data-testid="ref-side-map"]'); return !!i && i.complete && i.naturalWidth > 0; }, null, { timeout: 30000 });
+    await page.screenshot({ path: path.join(shots, "e2e-3f-side-by-side.png") });
+    await page.getByTestId("ref-side-close").click();
+    await page.getByTestId("ref-side-dialog").waitFor({ state: "detached", timeout: 5000 });
+  }
   // sketch to terrain: open the dialog from a reference, check the preview, create, then undo
   {
     await page.getByTestId("sketch-open").first().click();
@@ -2160,8 +2189,15 @@ try {
     await page.getByTestId("compare-side-window").getByRole("button", { name: "Close" }).click();
     await page.getByTestId("compare-stop").click();
     await page.getByTestId("compare-bar").waitFor({ state: "detached", timeout: 5000 });
-    await page.locator("select.project").selectOption(await page.locator("select.project option").filter({ hasText: new RegExp(`^${originalName.trim()}$`) }).first().getAttribute("value"));
+    // where the copy lies on its original (Other maps), then the original opened there
+    await page.getByTestId("where-ask").first().click();
+    await page.getByTestId("where-answer").getByText(/Its middle is at/).waitFor({ timeout: 10000 });
+    await page.getByTestId("where-open").click();
     await page.getByTestId("copied-from").waitFor({ state: "detached", timeout: 20000 });
+    if ((await page.locator("select.project option:checked").innerText()).trim() !== originalName.trim()) fail("Open it there didn't open the original");
+    // (on a world map the box it covers is selected: clear it for the steps after)
+    for (let k = 0; k < 12 && !(await page.getByTestId("selection-bar").count()); k++) await page.waitForTimeout(250);
+    if (await page.getByTestId("selection-bar").count()) await page.getByTestId("selection-clear").click();
   }
 
   // the AI asks before a risky action: removing a named place through the map tools waits for the DM's answer in the editor (Don't allow, then Allow)

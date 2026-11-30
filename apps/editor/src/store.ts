@@ -62,6 +62,10 @@ export interface AppState {
   waterBusy: boolean;
   /** The trace picture's palette (the picture reader's swatches), or null until asked for. */
   palette: { swatches: { id: number; colour: string; share: number; spots: [number, number][] }[]; busy: boolean; error?: string } | null;
+  /** The open map's notes (its brief) as the server last sent them, and a detail map's parent's (the Notes tab); null until asked. */
+  brief: { map: string; text: string; parent?: { name: string; text: string }; at: number } | null;
+  /** Where the open map lies on a linked map (Other maps), as the server last said. */
+  where: { map: string; name: string; rect: { x: number; y: number; w: number; h: number }; middle: { x: number; y: number }; inside: boolean; units: string; how: string[] } | null;
   /** Check my map: what the server found on a map (or that it is looking). */
   mapCheck: { projectId: string; busy: boolean; problems: MapProblem[] | null } | null;
   /** The AI assistant's questions waiting for the DM's OK (tools risky.ts), oldest first, with when each arrived (AskBox.tsx). */
@@ -95,7 +99,7 @@ const initial: AppState = {
   connected: false, meta: null, projects: [], changes: [], earlierChanges: [], seq: 0, canUndo: false, canRedo: false, refs: [],
   chat: [], chatSettings: { model: "claude-opus-5-5", effort: "medium" }, chatBusy: false, usage: emptyUsage(),
   apiKeyConfigured: false, error: null, savedAt: 0, storedAt: 0, changedAt: 0, saveFailed: false, checkpoints: [], derivedVersion: 0, features: { places: [], labels: [] }, levels: null, claude: "unknown",
-  selection: null, selectionLock: false, lockPref: loadLockPref(), pictureNote: null, groundBusy: false, traceCompare: { busy: false, result: null, metric: "roofs", shown: false, at: 0 }, water: null, carving: false, waterBusy: false, mapCheck: null, palette: null, asks: [], allowAll: null, unitsPref: loadUnitsPref(),
+  selection: null, selectionLock: false, lockPref: loadLockPref(), pictureNote: null, groundBusy: false, traceCompare: { busy: false, result: null, metric: "roofs", shown: false, at: 0 }, water: null, carving: false, waterBusy: false, mapCheck: null, palette: null, brief: null, where: null, asks: [], allowAll: null, unitsPref: loadUnitsPref(),
   prefabs: null, prefabsSkipped: [], prefabAsk: null, prefabSaved: null, generated: null, playerRect: null, playerRoute: null,
 };
 
@@ -214,6 +218,8 @@ class Store {
   /** A short note at the bottom of the window (it goes by itself). */
   note(text: string, ms = 5000) { this.set({ pictureNote: { text, busy: false, at: Date.now(), ms } }); }
   /** The trace picture's palette (the answer is `palette`). */
+  /** A map to open and a box on it to bring into view once it is open (Other maps' Open it there), in that map's own units. */
+  pendingFocus: { map: string; box: { x0: number; y0: number; x1: number; y1: number }; area?: { x: number; y: number; w: number; h: number } } | null = null;
   picturePalette(area?: [number, number][]) { this.set({ palette: { swatches: this.state.palette?.swatches ?? [], busy: true } }); this.send({ t: "picture_palette", ...(area && { area }) }); }
   /** Check my map (the answer is `map_checked`). */
   checkMap() {
@@ -427,7 +433,7 @@ class Store {
         this.set({
           storedAt: 0, changedAt: 0, saveFailed: false,
           // (a measurement against the trace picture belongs to the map it was made on)
-          ...(m.meta.id !== this.state.meta?.id && { traceCompare: { busy: false, result: null, metric: this.state.traceCompare.metric, shown: false, at: 0 } }),
+          ...(m.meta.id !== this.state.meta?.id && { traceCompare: { busy: false, result: null, metric: this.state.traceCompare.metric, shown: false, at: 0 }, brief: null, where: null }),
           meta: m.meta, projects: m.projects, changes: m.changes, earlierChanges: m.earlier ?? [], seq: m.seq, canUndo: m.canUndo, canRedo: m.canRedo,
           refs: m.refs, chat: m.chat, chatSettings: m.chatSettings, chatBusy: m.chatBusy, usage: m.usage,
           apiKeyConfigured: m.apiKeyConfigured, features: m.features, levels: m.levels ?? null, selection: null, selectionLock: false, water: null, carving: false,
@@ -464,6 +470,12 @@ class Store {
         break;
       case "palette":
         this.set({ palette: { swatches: m.swatches, busy: false, ...(m.error && { error: m.error }) } });
+        break;
+      case "brief":
+        if (m.map === this.state.meta?.id) this.set({ brief: { map: m.map, text: m.text, ...(m.parent && { parent: m.parent }), at: Date.now() } });
+        break;
+      case "where":
+        this.set({ where: { map: m.map, name: m.name, rect: m.rect, middle: m.middle, inside: m.inside, units: m.units, how: m.how } });
         break;
       case "map_checked":
         if (this.state.meta) this.set({ mapCheck: { projectId: this.state.meta.id, busy: false, problems: m.problems } });

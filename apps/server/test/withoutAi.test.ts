@@ -77,6 +77,47 @@ describe("the editor's own buttons for what only the AI could do", () => {
     await hub.close();
   }, 60000);
 
+  it("the Notes tab: the DM reads and saves the map's notes, and an open editor is sent them whenever they change (the AI's update_brief too)", async () => {
+    const hub = fresh();
+    await hub.createProject({ name: "World", width: 64, height: 64, kmPerPx: 4 });
+    const editor: { t: string; text?: string }[] = [];
+    const open = { readyState: 1, OPEN: 1, send: (d: unknown) => { if (typeof d === "string") editor.push(JSON.parse(d)); }, on: () => {} } as unknown as WebSocket;
+    await hub.addClient(open);
+    heard.length = 0;
+    await send(hub, { t: "brief_get" });
+    expect(heard.find((m) => m.t === "brief")).toBeTruthy();
+    editor.length = 0;
+    await send(hub, { t: "brief_set", text: "# World\n\n- The capital is Ost." });
+    expect(editor.filter((m) => m.t === "brief").pop()?.text).toBe("# World\n\n- The capital is Ost.");
+    const read = await runTool(hub.toolContext("mcp"), "get_brief", {});
+    expect((read.content as { text: string }[])[0].text).toContain("The capital is Ost.");
+    editor.length = 0;
+    await runTool(hub.toolContext("mcp"), "update_brief", { mode: "append", text: "- The river is the Lune." });
+    expect(editor.filter((m) => m.t === "brief").pop()?.text).toContain("The river is the Lune.");
+    expect(await refused(hub, { t: "brief_set", text: "x".repeat(500_001) })).toMatch(/too long/);
+    await hub.close();
+  });
+
+  it("Other maps: where a settlement lies on the world map it was made on", async () => {
+    const hub = fresh();
+    await hub.createProject({ name: "World", width: 128, height: 128, kmPerPx: 4 });
+    await call(hub, "generate_terrain", { template: "continent", seed: 4 });
+    const world = hub.session.doc.meta.id;
+    let land: [number, number] = [64, 64];
+    const h = hub.session.doc.height;
+    for (let y = 40; y < 90; y++) for (let x = 40; x < 90; x++) if (h.data[y * 128 + x] > hub.session.doc.meta.seaLevel + 50) land = [x, y];
+    await call(hub, "create_city_here", { x: land[0], y: land[1], name: "Town" });
+    expect(hub.session.doc.meta.id).not.toBe(world);
+    heard.length = 0;
+    await send(hub, { t: "where_on_map", map: world });
+    const w = heard.find((m) => m.t === "where") as unknown as { name: string; middle: { x: number; y: number }; rect: { w: number }; units: string };
+    expect(w).toMatchObject({ name: "World", units: "map px" });
+    expect(Math.hypot(w.middle.x - land[0], w.middle.y - land[1])).toBeLessThan(2);
+    expect(w.rect.w).toBeGreaterThan(0);
+    expect(await refused(hub, { t: "where_on_map", map: "nowhere" })).toMatch(/isn't there/);
+    await hub.close();
+  });
+
   it("Check my map offers to drain a lake with no way out", () => {
     const doc = createDoc({ id: "c", name: "C", width: 100, height: 100, kmPerPx: 2 });
     const derived = { hydro: { lakes: [{ x: 40, y: 50, areaKm2: 400, outflow: "none" }, { x: 70, y: 20, areaKm2: 400, outflow: "river" }], rivers: [] } } as unknown as Derived;

@@ -4,7 +4,7 @@
 
 The person, 2026-11-29: "let's start considering what tools that currently rely on AI could be made to function whether an AI is connected or not."
 
-**Done 2026-11-30**: the ten the person chose (marked ✓ below) now have buttons. Still the AI's alone, and still to give controls under the standing rule: the brief, the gazetteer, the sketch check and the where-it-lies link.
+**Done 2026-11-30**: all fourteen (marked ✓ below) have controls in the editor, so nothing that makes, changes or measures something on a map is the AI's alone. `packages/tools/src/controls.ts` lists every AI tool's editor control (or why it stays the AI's), and `controls.test.ts` fails when a new tool has neither, or a control it names is gone.
 
 Most of Dragon Drop already works with no assistant connected: every brush, the place, label, road, river, region, realm and ground tools, battlemaps, settlements, the picture readers, the generators, Follow this line, Check my map, the ruler, the player screen and the exports. But some things can only be done by asking the AI, because they exist only as one of its tools. This page lists them (checked against the editor's code, 2026-11-30) and what each would look like as a button, with a suggested order.
 
@@ -21,13 +21,13 @@ The rule of thumb: **anything that changes the map should have a button**. The A
 | ✓ **Houses along a street**, facing it, in a character (dense, town, village, farm) | `line_streets` | **Line it with houses** for the selected street (or streets), with the character and which side | Settlement: the street's panel | small |
 | ✓ **A street that follows the land** (round hills, square across water) | `route_street` | The Street tool's **Follow the land**: the street is routed between the clicked points, as world-map roads already are | Settlement: Street tool | small |
 | ✓ **Restore one area from a checkpoint** (undo a bad experiment in one place only) | `restore_area` | **Put back the land from** a checkpoint, for the selected area | Selection bar's Make it for an area | medium |
-| **The brief**: the facts the DM established, the measured facts and open questions | `get_brief`, `update_brief` | A **Notes** panel showing the brief, editable, saved as it is now (`brief.md`) | Map panel tab | medium |
+| ✓ **The brief**: the facts the DM established, the measured facts and open questions | `get_brief`, `update_brief` | The **Notes** tab: the brief, read and edited, saved with Save (or on leaving the box); a detail map shows its world map's notes too | Map panel: Notes | medium |
 | ✓ **Copy land or places from another map** (rebuilding a map on its own outline) | `copy_from_map` | **Copy from** a map, with what to copy and only inside the selected area | Map panel, Other maps | medium |
 | ✓ **Paint a realm inside a border or a climate region** in one go | `paint_realm` with `inside` | The Realm tool's **Fill**: click inside a closed border line or a region | Realm tool | small |
 | ✓ **Straits and coastal reefs found for you** | `find_straits`, `add_strait_reefs`, `add_coast_reefs` | **Reefs across the straits** and **Reefs along the outer coasts** (a selected point is the ring's middle; a selected area is left clear) | Roads tool, Reef | medium |
-| **A gazetteer** (every named place, with its kind, region and notes, as text) | `export_gazetteer` | **Gazetteer (text)** in the world map's Export dialog | Export | small |
-| **How close the map is to a sketch** | `compare_to_reference` | **How close?** for a world map and a reference picture, as the trace bar already does for settlements | References panel | medium |
-| **Where one map lies on another** | `where_on_map` | Already mostly shown by Compare with; a "Show on the world map" link would do the rest | Other maps | small |
+| ✓ **A gazetteer** (every named place, with its kind, where it is and its notes, as text) | `export_gazetteer` | **Download the gazetteer** in the world map's Export dialog (a Markdown table, in the map's units) | Export | small |
+| ✓ **How close the map is to a sketch** | `compare_to_reference` | **Side by side** (the picture beside the map as it is now) on each reference, and **Trace over map** to lay it over the map, see-through | References panel | small |
+| ✓ **Where one map lies on another** | `where_on_map` | **Where it lies on** its world map, original or the map it was made on, and **Open it there** (that map opened with the place in view, selected on a world map) | Other maps | small |
 
 ## What stays with the AI
 

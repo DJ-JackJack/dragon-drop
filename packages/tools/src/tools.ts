@@ -14,7 +14,7 @@ import {
   type LakeShape, type NamedWater, type RiverNet, type LinkedMap, COPYABLE, heightsFromState, mapTransform,
   MAX_SMOOTH_REACH_PX, TRAVEL_MODES, type TravelModeId, battleRoute, battleSpec, cityRoute, describeRoute, surveyRoute, travelEstimates,
   cleanNameSize, type Units, DEFAULT_UNITS, unitsFor, fmtTable, fmtLenBoth, tidy,
-  LINE_SHAPE_KINDS, LINE_SHAPE_MAX_PX, MAX_LINE_POINTS, lineSideDirection, resolveLineShape, reefsAcrossStraits, reefsAlongCoasts, copyFromMap,
+  LINE_SHAPE_KINDS, LINE_SHAPE_MAX_PX, MAX_LINE_POINTS, lineSideDirection, resolveLineShape, reefsAcrossStraits, reefsAlongCoasts, copyFromMap, gazetteerTable,
 } from "@mapmaker/core";
 import { ASSET_TOOLS, ASSET_BATTLE_TOOL_NAMES } from "./assetTools.ts";
 import { BATTLE_TOOLS, battleSummary } from "./battleTools.ts";
@@ -1838,15 +1838,12 @@ export const TOOLS = [
 
   define({
     name: "export_gazetteer",
-    description: "The gazetteer as a Markdown table (name, type, position in map px and km, notes), e.g. to put in the brief.",
+    description: "The gazetteer as a Markdown table (name, kind, position in map px and how far from the top-left corner in the map's units, notes), e.g. to put in the brief. The DM has the same in the Export dialog (Download the gazetteer).",
     schema: z.object({}),
     async run(ctx) {
-      const f = featuresOf(ctx);
-      const k = ctx.session().doc.meta.kmPerPx;
+      const f = featuresOf(ctx), doc = ctx.session().doc;
       if (!f.places.length) return text("No places yet.");
-      const rows = [...f.places].sort((a, b) => a.name.localeCompare(b.name))
-        .map((p) => `| ${p.name} | ${p.type} | (${Math.round(p.x)}, ${Math.round(p.y)}) | (${Math.round(p.x * k)} km, ${Math.round(p.y * k)} km) | ${(p.notes ?? "").replace(/\|/g, "/").replace(/\n/g, " ")} |`);
-      return text(["| Name | Type | Map px | From top-left | Notes |", "|---|---|---|---|---|", ...rows].join("\n"));
+      return text(gazetteerTable(f.places, doc.meta.kmPerPx, unitsFor(doc.meta, ctx.unitsPref?.() ?? DEFAULT_UNITS)));
     },
   }),
 

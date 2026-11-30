@@ -30,6 +30,7 @@ import { dressBattleWithPacks } from "./battlePack.ts";
 import { mapProblems } from "./mapCheck.ts";
 import { ROOF_STYLES, type Swatch, drawCityNames as drawPreviewCityNames, drawLabel, drawMarker, textPdf, textWidth } from "@mapmaker/core";
 import { COPYABLE, type Copyable, type Shape, copyFromMap, heightsFromState, mapTransform, routeStreet, streetWidthFor, STREET_KINDS } from "@mapmaker/core";
+import { mapSize, pointOnMap, unitName } from "@mapmaker/core";
 import type { NoiseStore } from "./noiseStore.ts";
 import { PictureRefused, ProjectStore, plainLetters } from "./store.ts";
 import { PREFAB_DIR, PrefabExists, PrefabStore } from "./prefabs.ts";
@@ -1493,6 +1494,13 @@ export class Hub {
     return { change: res.seq, source: src.id, start: c.start, end: c.end, reversed: c.reversed, lengthKm: c.lengthKm, deepestM: c.deepestM, lowered: c.lowered };
   }
 
+  /** The open map's notes for the editors (and a detail map's parent's, read-only there). */
+  private async briefMessage(op: { id: string; session: MapSessionT }): Promise<Extract<ServerMsg, { t: "brief" }>> {
+    const text = await this.store.readBrief(op.id), link = op.session.doc.meta.parent;
+    const parent = link && (await this.store.exists(link.id)) ? { name: link.name, text: await this.store.readBrief(link.id) } : undefined;
+    return { t: "brief", map: op.id, text, ...(parent && { parent }) };
+  }
+
   /** An area sent by an editor (map px), checked and held to the map, or null. */
   private cleanArea(raw: unknown, doc: MapDoc): Shape | null {
     const sel = cleanSelection({ kind: "area", shape: raw }, doc.meta.width, doc.meta.height);
@@ -2159,6 +2167,34 @@ export class Hub {
           op.session.execute({ op: "features", patch: { upsertStreets: [c] }, label: `Add ${kind} following the land (${long})` }, "user");
           return;
         }
+        case "brief_get": {
+          const op = this.open;
+          if (!op) throw new Error("No project is open.");
+          this.send(ws, await this.briefMessage(op));
+          return;
+        }
+        case "brief_set": {
+          // (the Notes tab: the DM's own notes, the same file the AI reads with get_brief)
+          const op = this.open;
+          if (!op) throw new Error("No project is open.");
+          const text = String(msg.text ?? "");
+          if (text.length > 500_000) throw new Error("The notes are too long to save (over half a million characters).");
+          await this.store.writeBrief(op.id, text);
+          this.broadcast(await this.briefMessage(op));
+          return;
+        }
+        case "where_on_map": {
+          // (Other maps: where this map lies on a linked one, as the AI's where_on_map says)
+          const op = this.open;
+          if (!op) throw new Error("No project is open.");
+          const maps = await this.linkedMaps(), doc = op.session.doc, mf = maps.get(doc.meta.id) ?? doc.meta, mt = maps.get(String(msg.map ?? ""));
+          if (!mt) throw new Error("That map isn't there any more.");
+          const r = mapRectOn(mf, mt, maps);
+          if (!r) throw new Error(`${doc.meta.name} and ${mt.name} aren't linked (neither was made from the other), so where one lies on the other isn't known.`);
+          const sz = mapSize(mf), mid = pointOnMap(mf, mt, sz.w / 2, sz.h / 2, maps);
+          this.send(ws, { t: "where", map: mt.id, name: mt.name, rect: r.rect, middle: { x: mid?.x ?? r.rect.x + r.rect.w / 2, y: mid?.y ?? r.rect.y + r.rect.h / 2 }, inside: mid?.inside ?? true, units: unitName(mt), how: r.how });
+          return;
+        }
         case "cmd":
           return this.session.execute(msg.cmd, "user", msg.label);
         case "txn_begin":
@@ -2421,7 +2457,11 @@ export class Hub {
         self.projectsCache = await self.store.list();
         return info;
       },
-      writeBrief: (t) => self.store.writeBrief(id(), t),
+      writeBrief: async (t) => {
+        await self.store.writeBrief(id(), t);
+        // (an editor showing the notes sees what the AI wrote)
+        if (self.open) self.broadcast(await self.briefMessage(self.open));
+      },
       listRefs: () => self.store.listRefs(id()),
       readRef: (name) => self.store.readRef(id(), name),
       savePreview: async (jpeg) => ({ url: await self.store.savePreview(id(), jpeg) }),
