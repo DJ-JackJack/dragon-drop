@@ -27,6 +27,8 @@ import type { CompareAnswer } from "./compute.ts";
 import { type MapCompute, WorkerCompute } from "./compute.ts";
 import type { AssetLibrary } from "./assets.ts";
 import { dressBattleWithPacks } from "./battlePack.ts";
+import { mapProblems } from "./mapCheck.ts";
+import { drawCityNames as drawPreviewCityNames, drawLabel, drawMarker, textPdf, textWidth } from "@mapmaker/core";
 import type { NoiseStore } from "./noiseStore.ts";
 import { PictureRefused, ProjectStore, plainLetters } from "./store.ts";
 import { PREFAB_DIR, PrefabExists, PrefabStore } from "./prefabs.ts";
@@ -178,8 +180,25 @@ export class Hub {
     else if (sel.featureKind === "region" && this.selectionLock) this.setSelection(sel, true);
   }
 
+  /**
+   * The AI's request being answered (Claude Code's, from its hooks, or the chat's turn), so the edits it makes for it are grouped in the History and can be undone
+   * together (MapSession.claudeGroup, undo_group). Null between requests.
+   */
+  private requestGroup: string | null = null;
+  private requestCount = 0;
+  private startRequest(via: "code" | "chat") {
+    this.requestGroup = `${via}-${Date.now().toString(36)}-${++this.requestCount}`;
+    for (const r of this.open?.runtime ?? []) r.session.claudeGroup = this.requestGroup;
+  }
+  private endRequest() {
+    this.requestGroup = null;
+    for (const r of this.open?.runtime ?? []) r.session.claudeGroup = null;
+  }
+
   /** A Claude Code hook fired (SessionStart, UserPromptSubmit, Stop, Notification, SessionEnd). */
   claudeHook(ev: HookEvent) {
+    if (ev.hook_event_name === "UserPromptSubmit") this.startRequest("code");
+    else if (["Stop", "SessionEnd", "Interrupted"].includes(ev.hook_event_name ?? "")) this.endRequest();
     // Claude Code finished the request (or was stopped, or started another): an Allow all given during it ends
     if (this.allowAll?.via === "mcp" && ["Stop", "SessionEnd", "Interrupted", "UserPromptSubmit"].includes(ev.hook_event_name ?? "")) this.endAllowAll();
     const next = claudeStateAfter(this.claude, ev);
@@ -378,6 +397,7 @@ export class Hub {
   private wire(op: OpenProject, rt: LevelRuntime) {
     const session = rt.session;
     const id = op.id;
+    session.claudeGroup = this.requestGroup; // (a map opened while the AI answers a request: its edits there belong to it too)
     session.on((e) => {
       if (this.open !== op) return;
       const active = op.session === session; // (a level that isn't being worked on changes only through a restore: it is saved, but the editors don't see it)
@@ -1028,8 +1048,8 @@ export class Hub {
    * The open battlemap as a file for a virtual tabletop: image, Universal VTT, or a Foundry scene (zip). A battlemap of several levels gives a Foundry
    * scene with every level (one picture each); the image and the Universal VTT file are of the level being worked on, named with it.
    */
-  async battleExport(format: BattleExportFormat, level?: string, print: PrintOptions = {}, gm = false): Promise<{ name: string; mime: string; bytes: Uint8Array }> {
-    const op = this.open;
+  async battleExport(format: BattleExportFormat, level?: string, print: PrintOptions = {}, gm = false, target?: OpenProject): Promise<{ name: string; mime: string; bytes: Uint8Array }> {
+    const op = target ?? this.open;
     if (!op) throw new Error("No project is open.");
     if (!isBattle(op.session.doc)) throw new Error("Only battlemaps can be exported this way.");
     if (op.session.inTransaction) op.session.commit();
@@ -1116,6 +1136,82 @@ export class Hub {
       name: `${base}-foundry.zip`, mime: "application/zip",
       bytes: createZip([...files, { name: `${base}-scene.json`, data: enc.encode(JSON.stringify(scene, null, 2)) }, { name: "README.txt", data: enc.encode(readme) }]),
     };
+  }
+
+  /** A map to export from: the open one, or another read from disk without opening it (its levels each a session of their own; nothing is written). */
+  private async exportTarget(id: string): Promise<OpenProject> {
+    const op = this.open;
+    if (op && op.id === id) { if (op.session.inTransaction) op.session.commit(); return op; }
+    const first = await this.store.peek(id);
+    const levels = isBattle(first) ? await this.store.peekLevels(id) : defaultLevels();
+    const runtime: LevelRuntime[] = [];
+    for (const [i, l] of levels.levels.entries()) runtime.push({ id: l.id, session: new MapSession(i === 0 ? first : await this.store.peek(id, l.id)), dirty: false });
+    const session = (runtime.find((r) => r.id === levels.active) ?? runtime[0]).session;
+    return { id, levels, runtime, session } as unknown as OpenProject;
+  }
+
+  /**
+   * A session prep pack: the chosen maps in one zip, a folder each. Battlemaps in the format asked for (a Foundry scene, Universal VTT, a print PDF or a picture),
+   * for the players unless `gm`; world maps and settlements as a picture for the players (GM-only places, labels, roads and realms left out), with their names in
+   * plain lettering; and every battlemap's room key on one printable sheet (Room keys.pdf). Maps that can't be read are listed in the README instead.
+   */
+  async prepPack(o: { maps: string[]; battle: BattleExportFormat; gm?: boolean }): Promise<Uint8Array> {
+    const files: { name: string; data: Uint8Array }[] = [], keys: string[] = [], made: string[] = [], skipped: string[] = [];
+    const enc = new TextEncoder(), folderOf = (name: string) => name.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/[^\w\- ]+/g, "").trim() || "map";
+    const battleFormat: BattleExportFormat = (["foundry", "uvtt", "print", "png"] as string[]).includes(o.battle) ? o.battle : "foundry";
+    for (const ref of [...new Set(o.maps)].slice(0, 30)) {
+      try {
+        const info = await this.findMap(ref), target = await this.exportTarget(info.id), doc = target.session.doc, folder = folderOf(info.name);
+        if (isBattle(doc)) {
+          const f = await this.battleExport(battleFormat, undefined, {}, !!o.gm, target);
+          files.push({ name: `${folder}/${f.name}`, data: f.bytes });
+          const key = new TextDecoder().decode((await this.battleExport("key", undefined, {}, true, target)).bytes);
+          if (/\n\s*\d+\./.test(key) || /^\s*#/.test(key)) keys.push(key);
+          made.push(`${info.name}: battlemap (${battleFormat === "foundry" ? "Foundry scene" : battleFormat === "uvtt" ? "Universal VTT" : battleFormat === "print" ? "pages to print at 1 inch a square" : "picture"})`);
+        } else {
+          files.push({ name: `${folder}/${folder} (players).jpg`, data: await this.playersPicture(info.id) });
+          made.push(`${info.name}: ${isCity(doc) ? "settlement" : "world map"} for the players`);
+        }
+      } catch (e) {
+        skipped.push(`${ref}: ${(e as Error).message}`);
+      }
+    }
+    if (keys.length) files.push({ name: "Room keys.pdf", data: textPdf("Room keys", keys.join("\n\n")) });
+    const readme = [
+      "Session prep pack, made by Dragon Drop", "",
+      ...made.map((m) => `- ${m}`),
+      ...(keys.length ? ["- Room keys.pdf: every battlemap's numbered room key, to print"] : []),
+      ...(skipped.length ? ["", "Left out:", ...skipped.map((s) => `- ${s}`)] : []),
+      "",
+      o.gm ? "These are your own copies: GM-only things are in them." : "These are for the players: GM-only places, labels, roads, objects and lights are left out (the room key is yours).",
+      "The world maps' and settlements' names are in plain lettering here; for the painted lettering, export a map from its own Export dialog with For players ticked.",
+    ].join("\r\n");
+    files.push({ name: "README.txt", data: enc.encode(readme) });
+    return createZip(files);
+  }
+
+  /** A world map or settlement as the players see it, with its names in plain lettering: a JPEG. */
+  private async playersPicture(id: string): Promise<Uint8Array> {
+    const p = await this.peekMap(id);
+    const doc: MapDoc = { ...p.doc, ...(p.doc.features && { features: playerView(p.doc.features) }) };
+    if (isCity(doc)) {
+      const spec = citySpec(doc), img = await this.compute.city(doc, { maxSize: 4096, roofTiles: await this.cityRoofTiles(doc) });
+      drawPreviewCityNames(img, doc, { x: 0, y: 0, w: spec.widthM, h: spec.heightM }, img.w / spec.widthM);
+      return encodeJpeg(img, 90, 20_000_000);
+    }
+    const { img, rivers } = await this.renderDoc(doc, p.derived);
+    const region = { x: 0, y: 0, w: img.w, h: img.h }, { img: out, scale } = cropScale(img, region, Math.min(4096, img.w * 2));
+    drawRivers(out, region, scale, rivers);
+    const f = doc.features;
+    for (const l of f?.labels ?? []) {
+      const big = l.kind === "sea" || l.kind === "region", k = big ? 3 : 2, t = l.text;
+      drawLabel(out, t, Math.round(l.x * scale - textWidth(t, k) / 2), Math.round(l.y * scale - 3.5 * k), k, true);
+    }
+    for (const pl of f?.places ?? []) {
+      if (!pl.hideMarker) drawMarker(out, region, scale, pl.x, pl.y);
+      if (!pl.hideName) drawLabel(out, pl.name, Math.round(pl.x * scale) + 8, Math.round(pl.y * scale) - 7, 2);
+    }
+    return encodeJpeg(out, 90, 20_000_000);
   }
 
   /** A picture of one level of the open battlemap (floor, walls, doors and props; no lights or notes), for the editor to show faintly under the level above. */
@@ -1985,6 +2081,20 @@ export class Hub {
         }
         case "undo":
           return this.session.undo("user");
+        case "check_map": {
+          const op = this.open;
+          if (!op) throw new Error("Open a map first.");
+          const doc = op.session.doc;
+          const derived = isWorld(doc) ? await this.refreshDerived(op, true) : null;
+          const levels = isBattle(doc) ? op.levels.levels.flatMap((l) => { const rt = op.runtime.find((r) => r.id === l.id); return rt ? [{ doc: rt.session.doc, name: l.name, bottom: l.bottom, top: l.top, image: "" }] : []; }) : [];
+          this.send(ws, { t: "map_checked", problems: mapProblems(doc, derived, levels) });
+          return;
+        }
+        case "undo_group": {
+          const n = this.session.undoGroup(String(msg.group ?? ""), "user");
+          if (!n) throw new Error("Those changes aren't the latest ones any more (something was changed since): undo the newer changes first, or undo these one by one.");
+          return;
+        }
         case "redo":
           return this.session.redo("user");
         case "chat_send": {
@@ -2368,6 +2478,8 @@ export class Hub {
       emit: (ev: ChatEvent) => {
         // the chat's turn ended: an Allow all given during it ends too
         if (ev.type === "busy" && !ev.busy && self.allowAll?.via === "chat") self.endAllowAll();
+        // (the chat's turn is one request: its edits are grouped)
+        if (ev.type === "busy") { if (ev.busy) self.startRequest("chat"); else self.endRequest(); }
         if (self.open?.id === id) self.broadcast({ t: "chat", ev });
       },
       persist: (state: ChatState) => self.store.writeJson(id, "chat.json", state),

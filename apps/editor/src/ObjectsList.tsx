@@ -21,7 +21,7 @@ const length = (pts: readonly (readonly number[])[], closed = false) => pts.redu
 const byName = (a: Row, b: Row) => a.name.localeCompare(b.name);
 
 /** The groups of a city map's things. */
-function cityGroups(f: Features): Group[] {
+export function cityGroups(f: Features): Group[] {
   const streetKind = (k?: string) => STREET_KINDS.find((x) => x.id === k)?.name ?? "Street";
   const buildings = (f.buildings ?? []).map((b) => ({ id: b.id, name: b.name ?? "", what: `${b.kind ?? "building"} · ${fmtLenArea(polygonArea(b.points as Pt[]), unitsNow())}`, box: boxOf(b.points, 4) }));
   return [
@@ -36,7 +36,7 @@ function cityGroups(f: Features): Group[] {
 }
 
 /** The groups of a battlemap level's things (its walls are counted, not listed: they come in many pieces). */
-function battleGroups(f: Features): Group[] {
+export function battleGroups(f: Features): Group[] {
   const walls = (f.walls ?? []) as MapWall[];
   const doors = walls.filter((w) => w.kind !== "wall");
   const doorName: Record<string, string> = { door: "Door", secret: "Secret door", window: "Window", invisible: "Invisible wall" };

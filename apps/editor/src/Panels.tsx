@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { NoteLink } from "./NoteLink.tsx";
 import { GmOnlyBox } from "./GmOnly.tsx";
-import { placeKind, withNameSize,
+import { type MapDoc, hexKeyPdf, placeKind, withNameSize,
   GROUND_INFO, MI_PER_KM, WIND_NAMES, type ClimateParams, type ClimateRegion, DEFAULT_CLIMATE, type Corner, type Features, type MapFurniture, type MapGrid, type MapLine, describeFurniture, lineLengthKm, distUnit, distWord, fmtHeight, fromKm, type Units, clampGridSize, describeGrid, gridCellPx, niceGridSize, type LabelKind, type MapLabel, type MapMeta, type NamePos, type Place, type PlaceType,
 } from "@mapmaker/core";
 import { PlaceGlyph, PlaceKindPicker } from "./PlaceKindPicker.tsx";
@@ -10,6 +10,7 @@ import { type AppState, store } from "./store.ts";
 import { forAssistant } from "./assistantName.ts";
 import { useMapUnits } from "./units.tsx";
 import { SourceEditor, WaterEditor, deleteWaterThing } from "./WaterPanel.tsx";
+import { downloadBlob, safeName } from "./exportMap.ts";
 
 export const LABEL_KINDS: { id: LabelKind; label: string }[] = [
   { id: "sea", label: "Sea / ocean" }, { id: "region", label: "Region" }, { id: "range", label: "Mountain range" },
@@ -375,6 +376,17 @@ export function GridPanel({ meta }: { meta: MapMeta }) {
                 <option value="flat">Flat edge on top</option>
               </select>
             </label>
+          )}
+          {type === "hex" && (
+            <>
+              <label className="check" title="Each hex numbered column then row (0101, 0102...), as hexcrawl games write them; shown once the hexes are big enough to read, and in exports">
+                <input type="checkbox" checked={!!g?.numbers} onChange={(e) => commit({ numbers: e.target.checked })} data-testid="grid-numbers" /> Number the hexes (hexcrawl)
+              </label>
+              <div className="row">
+                <button onClick={() => { const doc = { meta, height: store.heights, features: store.getState().features } as unknown as MapDoc; downloadBlob(new Blob([hexKeyPdf(doc) as BlobPart], { type: "application/pdf" }), `${safeName(meta.name)} hex key.pdf`); }}
+                  title="A page to print: each numbered hex with a place in it, and its places" data-testid="grid-hex-key">Hex key (PDF)</button>
+              </div>
+            </>
           )}
           <Slider label="Line strength" value={g?.opacity ?? 0.5} min={0.1} max={1} step={0.05} fmt={(v) => `${Math.round(v * 100)}%`} onCommit={(v) => commit({ opacity: v })} />
           <p className="muted">One cell = {+shown(size).toFixed(2)} {distUnit(u)} ({cellPx.toFixed(1)} map px). About {Math.round(across)} cells across the map.</p>

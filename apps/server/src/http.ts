@@ -142,6 +142,18 @@ export function createAppServer(cfg: Config, hub: Hub) {
         return;
       }
       if (url.pathname.startsWith("/api/assets/")) return await handleAssets(hub, url, req, res);
+      // a session prep pack: the chosen maps (ids, comma-separated) in one zip (Hub.prepPack)
+      if (url.pathname === "/api/prep-pack") {
+        try {
+          const q = url.searchParams, maps = (q.get("maps") ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+          if (!maps.length) return void res.writeHead(400, { "content-type": "text/plain" }).end("Choose at least one map.");
+          const zip = await hub.prepPack({ maps, battle: (q.get("battle") ?? "foundry") as BattleExportFormat, gm: q.get("gm") === "1" });
+          res.writeHead(200, { "content-type": "application/zip", "content-disposition": `attachment; filename="Session prep pack.zip"`, "content-length": zip.byteLength, "cache-control": "no-cache" }).end(zip);
+        } catch (e) {
+          res.writeHead(400, { "content-type": "text/plain" }).end((e as Error).message);
+        }
+        return;
+      }
       const ex = url.pathname.match(new RegExp(`^/api/projects/([a-z0-9-]+)/export/(${BATTLE_EXPORT_FORMATS.join("|")})$`));
       if (ex) {
         if (hub.activeId !== ex[1]) return void res.writeHead(404, { "content-type": "text/plain" }).end("Not the open project");

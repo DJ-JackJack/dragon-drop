@@ -61,11 +61,15 @@ export interface ChangeEntry {
   label: string;
   rect: Rect | null;
   time: string;
+  /** The AI's request this edit was made for (every edit it makes while answering one message shares it): the History groups them, and Undo it all takes them back together. */
+  group?: string;
 }
 
 interface UndoEntry {
   seq: number;
   author: Author;
+  /** The AI's request it was made for (see ChangeEntry.group). */
+  group?: string;
   label: string;
   rect: Rect | null;
   before: Float32Array | null;
@@ -131,7 +135,9 @@ export class MapSession {
   readonly changes: ChangeEntry[] = [];
   private undoStack: UndoEntry[] = [];
   private redoStack: UndoEntry[] = [];
-  private txn: { author: Author; label: string; snapshot: Float32Array; rect: Rect | null; meta: MapMeta; heldBy: EditLock | null } | null = null;
+  private txn: { author: Author; label: string; snapshot: Float32Array; rect: Rect | null; meta: MapMeta; heldBy: EditLock | null; group?: string } | null = null;
+  /** The AI's request being answered now (set by the hub between its start and end): each edit the AI makes is marked with it (ChangeEntry.group). */
+  claudeGroup: string | null = null;
   private listeners = new Set<(e: SessionEvent) => void>();
   /** While set, Claude's edits are held to this area: terrain changes are clipped to it (soft edge inside, nothing outside), feature edits outside it are refused. The editor's own edits are never held. */
   editLock: EditLock | null = null;
@@ -240,8 +246,9 @@ export class MapSession {
 
     const metaChanged = cmd.op === "set_sea_level" || cmd.op === "set_meta" || cmd.op === "restore" || (cmd.op === "patch_heights" && !!cmd.meta);
     this.seq++;
+    const group = author === "claude" && this.claudeGroup ? this.claudeGroup : undefined;
     const entry: UndoEntry = {
-      seq: this.seq, author, label: lbl, rect,
+      seq: this.seq, author, label: lbl, rect, ...(group && { group }),
       before: rect && snapshot ? cropData(snapshot, hf.w, rect) : null,
       after: rect ? hf.copyRect(rect) : null,
       heldBy: lock,
@@ -261,7 +268,7 @@ export class MapSession {
     }
     this.pushUndo(entry);
     this.redoStack = [];
-    this.log("edit", author, lbl, rect);
+    this.log("edit", author, lbl, rect, undefined, group);
     if (rect) this.emit({ type: "patch", rect, seq: this.seq });
     if (metaChanged) this.emit({ type: "meta", meta: this.doc.meta, seq: this.seq });
     if (featuresChanged) this.emit({ type: "features", features: this.doc.features!, seq: this.seq });
@@ -313,7 +320,7 @@ export class MapSession {
   /** Group several commands (e.g. one brush stroke) into a single undoable step. */
   begin(author: Author, label: string) {
     if (this.txn) this.commit();
-    this.txn = { author, label, snapshot: new Float32Array(this.doc.height.data), rect: null, meta: { ...this.doc.meta }, heldBy: this.heldFor(author) };
+    this.txn = { author, label, snapshot: new Float32Array(this.doc.height.data), rect: null, meta: { ...this.doc.meta }, heldBy: this.heldFor(author), ...(author === "claude" && this.claudeGroup && { group: this.claudeGroup }) };
   }
 
   /** The lock an edit by `author` is held to now (only the AI's are, and not on battlemaps). */
@@ -336,11 +343,11 @@ export class MapSession {
     const hf = this.doc.height;
     this.seq++;
     this.pushUndo({
-      seq: this.seq, author: t.author, label: t.label, rect: t.rect,
+      seq: this.seq, author: t.author, label: t.label, rect: t.rect, ...(t.group && { group: t.group }),
       before: cropData(t.snapshot, hf.w, t.rect), after: hf.copyRect(t.rect), heldBy: t.heldBy,
     });
     this.redoStack = [];
-    this.log("edit", t.author, t.label, t.rect);
+    this.log("edit", t.author, t.label, t.rect, undefined, t.group);
     return { seq: this.seq, rect: t.rect };
   }
 
@@ -365,6 +372,17 @@ export class MapSession {
     this.undoStack.push(e);
     this.seq++;
     return this.log("redo", author, `Redo: ${e.label}`, e.rect, e);
+  }
+
+  /**
+   * Take back everything the AI changed while answering one request (`group`), newest first, as far as those changes are the latest ones: it stops at the first change
+   * that isn't the request's (the DM's own edit made since, say). Returns how many were undone.
+   */
+  undoGroup(group: string, author: Author): number {
+    if (this.txn) this.commit();
+    let n = 0;
+    while (this.undoStack.length && this.undoStack[this.undoStack.length - 1].group === group) { this.undo(author); n++; }
+    return n;
   }
 
   changesSince(seq: number): ChangeEntry[] {
@@ -395,8 +413,8 @@ export class MapSession {
     this.doc.meta.updatedAt = new Date().toISOString();
   }
 
-  private log(kind: ChangeEntry["kind"], author: Author, label: string, rect: Rect | null, _e?: UndoEntry): ChangeEntry {
-    const change: ChangeEntry = { seq: this.seq, kind, author, label, rect, time: new Date().toISOString() };
+  private log(kind: ChangeEntry["kind"], author: Author, label: string, rect: Rect | null, _e?: UndoEntry, group?: string): ChangeEntry {
+    const change: ChangeEntry = { seq: this.seq, kind, author, label, rect, time: new Date().toISOString(), ...(group && { group }) };
     this.changes.push(change);
     if (this.changes.length > 2000) this.changes.splice(0, this.changes.length - 2000);
     this.emit({ type: "history", change });

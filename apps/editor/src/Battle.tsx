@@ -11,6 +11,7 @@ import {
 } from "@mapmaker/core";
 import { LevelBar } from "./LevelBar.tsx";
 import { Popover, ToolBar } from "./ToolBar.tsx";
+import { moveWallCorner } from "@mapmaker/core";
 import { type FeatureClip, type ViewKeyAction, ARROW_DIRECTION, KEY_ZOOM_STEP, applyViewKey, boxSelect, clipBounds, copyFeatures, deleteFeatures, featureKindOf, moveFeatures, pasteFeatures, routeLength, hasGmOnly, type PaperId, MAX_PRINT_PAGES, describePlan, planPrint, selectionFromIds, selectionIds, toggleInSelection, viewKeyAction } from "@mapmaker/core";
 import { armItemsPaste, getClip, itemsCopied, setClip, unstack } from "./clipboard.ts";
 import { traceCtl } from "./trace.ts";
@@ -28,6 +29,7 @@ import { store } from "./store.ts";
 import { makeResizeKeeper } from "./viewResize.ts";
 import { StatusBar, zoomPercent } from "./StatusBar.tsx";
 import { focusBus, viewForBox } from "./focusBus.ts";
+import { recallView, rememberView } from "./viewMemory.ts";
 import { MEASURE_HINT, battleLength, measureCtl, useMeasure } from "./measure.ts";
 import { MapUnitsChoice, unitsNow } from "./units.tsx";
 import { DEFAULT_SCATTER, type ScatterSettings, ScatterStroke } from "./scatterUi.ts";
@@ -121,7 +123,7 @@ export function materialLabel(meta: MapMeta | null | undefined, id: number): str
 export const BATTLE_TOOL_GROUPS: { name: string; tools: { id: BattleTool; label: string; key: string; tip: string }[] }[] = [
   { name: "Move", tools: [
     { id: "pan", label: "Pan", key: "H", tip: "Drag to move the map (or hold Space / right-drag with any tool)" },
-    { id: "select", label: "Select", key: "V", tip: "Click a wall, door, light or object to edit it. Shift-click, or drag a box round bare ground, to select several; drag to move what is selected (hold Shift or Alt once you are dragging to put it anywhere, not snapped). Delete removes it" },
+    { id: "select", label: "Select", key: "V", tip: "Click a wall, door, light or object to edit it. Shift-click, or drag a box round bare ground, to select several; drag to move what is selected (hold Shift or Alt once you are dragging to put it anywhere, not snapped). A selected wall or path shows its corners as small squares: drag one to move it (the doors in the wall keep their place). Delete removes it" },
     { id: "measure", label: "Ruler", key: "M", tip: "Click points to measure a distance in squares and feet (or metres). Double-click or Enter finishes, Backspace takes back a point, Esc clears" },
   ] },
   { name: "Floor", tools: [
@@ -284,7 +286,9 @@ export function BattleView({ meta, features, levels, ui, onUi }: ViewProps) {
   const fittedFor = useRef<string | null>(null);
   const drawQueued = useRef(false);
   const pointer = useRef<{ x: number; y: number } | null>(null);
-  const drag = useRef<{ mode: "pan" | "brush" | "rect" | "circle" | "move" | "marquee" | "trace" | "scatter"; sx: number; sy: number; ox: number; oy: number; ax: number; ay: number; lastX: number; lastY: number; id?: string;
+  /** A wall's corner or a path's point being dragged with the Select tool (squares), and where it is now. */
+  const corner = useRef<{ kind: "wall" | "path"; id: string; index: number; from: [number, number]; to: [number, number] } | null>(null);
+  const drag = useRef<{ mode: "pan" | "brush" | "rect" | "circle" | "move" | "marquee" | "trace" | "scatter" | "corner"; sx: number; sy: number; ox: number; oy: number; ax: number; ay: number; lastX: number; lastY: number; id?: string;
     /** move: what is being dragged, whether the pointer has really moved yet, and whether it started on a member of a group (a click without a drag then picks that one). marquee: whether it adds to the selection, and what was selected before. */
     ids?: string[]; moved?: boolean; groupClick?: boolean; add?: boolean; base?: string[] } | null>(null);
   const draft = useRef<{ kind: WallKind | "path"; pts: [number, number][] } | null>(null);
@@ -569,13 +573,53 @@ export function BattleView({ meta, features, levels, ui, onUi }: ViewProps) {
       };
       step();
     }
-    if (fittedFor.current !== m.id) fit();
+    if (fittedFor.current !== m.id) restoreOrFit();
     setLoadedId(m.id);
     requestDraw();
   }, [requestDraw, buildWalls]);
 
   /** Everything that is selected: one thing, or a group. */
   const selectedIds = () => selectionIds({ selected: uiRef.current.selected, multi: uiRef.current.multi });
+  /** The one selected wall piece or path, whose corners or points can be dragged. */
+  const cornerTarget = (): { kind: "wall" | "path"; id: string; points: [number, number][] } | null => {
+    const ids = selectedIds(), f = featRef.current;
+    if (ids.length !== 1) return null;
+    const w = f.walls?.find((x) => x.id === ids[0]);
+    if (w) return { kind: "wall", id: w.id, points: w.points as [number, number][] };
+    const pa = f.paths?.find((x) => x.id === ids[0]);
+    return pa ? { kind: "path", id: pa.id, points: pa.points as [number, number][] } : null;
+  };
+  /** The corner handle under a screen point, if any. */
+  const handleAt = (sx: number, sy: number): { kind: "wall" | "path"; id: string; index: number; from: [number, number] } | null => {
+    const t = cornerTarget(), v = viewRef.current;
+    if (!t) return null;
+    const i = t.points.findIndex(([x, y]) => Math.hypot(v.ox + x * v.scale - sx, v.oy + y * v.scale - sy) < 8);
+    return i < 0 ? null : { kind: t.kind, id: t.id, index: i, from: [t.points[i][0], t.points[i][1]] };
+  };
+  /** The selected wall's corners or path's points as small handles; while one is dragged, what the wall (and the pieces meeting it) or path will be. */
+  const drawCornerHandles = (ctx: CanvasRenderingContext2D, v: { scale: number; ox: number; oy: number }) => {
+    const t = cornerTarget(), c = corner.current, f = featRef.current;
+    if (!t) return;
+    const sx = (x: number) => v.ox + x * v.scale, sy = (y: number) => v.oy + y * v.scale;
+    ctx.save();
+    if (c) {
+      const lines = c.kind === "wall" ? moveWallCorner(f.walls ?? [], c.from, c.to).map((w) => w.points) : [t.points.map((p, i) => (i === c.index ? c.to : p))];
+      ctx.strokeStyle = "rgba(255, 215, 60, 0.95)";
+      ctx.lineWidth = 3;
+      ctx.setLineDash([6, 4]);
+      for (const pts of lines) { ctx.beginPath(); pts.forEach(([x, y], i) => (i ? ctx.lineTo(sx(x), sy(y)) : ctx.moveTo(sx(x), sy(y)))); ctx.stroke(); }
+      ctx.setLineDash([]);
+    }
+    for (const [x, y] of t.points) {
+      const [hx, hy] = c && c.from[0] === x && c.from[1] === y ? c.to : [x, y];
+      ctx.fillStyle = "#fff";
+      ctx.strokeStyle = "rgba(20, 16, 6, 0.9)";
+      ctx.lineWidth = 1.5;
+      ctx.fillRect(sx(hx) - 4, sy(hy) - 4, 8, 8);
+      ctx.strokeRect(sx(hx) - 4, sy(hy) - 4, 8, 8);
+    }
+    ctx.restore();
+  };
 
   /** Ctrl+C: keep copies of the selected objects, lights, walls and light zones (room notes are numbered, so they aren't copied). */
   function copySelection(): boolean {
@@ -678,12 +722,21 @@ export function BattleView({ meta, features, levels, ui, onUi }: ViewProps) {
   /** The bottom bar's zoom: 100% draws the map at its picture's own size (set only when it changes). */
   const [zoomPct, setZoomPct] = useState<number | null>(null);
   const zoomShown = useRef<number | null>(null);
+  /** A map opened again: the view it was left at (viewMemory.ts), else fitted. */
+  function restoreOrFit() {
+    const wrap = wrapRef.current, m = metaRef.current;
+    const saved = wrap && m ? recallView(m.id, wrap.clientWidth, wrap.clientHeight) : null;
+    if (saved && m) { viewRef.current = saved; fittedFor.current = m.id; return; }
+    fit();
+  }
+
   function draw() {
     const cv = canvasRef.current, wrap = wrapRef.current, m = metaRef.current;
     if (!cv || !wrap) return;
     if (m?.battle) { const z = zoomPercent((viewRef.current.scale / m.battle.pxPerSquare) * 100); if (z !== zoomShown.current) { zoomShown.current = z; setZoomPct(z); } }
     const dpr = window.devicePixelRatio || 1;
     const W = wrap.clientWidth, H = wrap.clientHeight;
+    if (m && fittedFor.current === m.id) rememberView(m.id, viewRef.current, W, H);
     if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); }
     const ctx = cv.getContext("2d")!;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -765,6 +818,7 @@ export function BattleView({ meta, features, levels, ui, onUi }: ViewProps) {
     drawLightMarkers(ctx, lights, v, isSel);
     if (o.showNotes) drawNoteBadges(ctx, (f.notes ?? []).map(shifted), v, isSel);
     if (o.tool === "measure") measureCtl.draw(ctx, v, (u) => battleLength(u, spec.feetPerSquare));
+    if (o.tool === "select") drawCornerHandles(ctx, v);
     // walls and light zones being dragged: where they will land (their picture stays until they are dropped), and the box being drawn
     if (mg && mgSet && (mg.dx || mg.dy)) {
       ctx.save(); ctx.setLineDash([6, 4]); ctx.lineWidth = 2; ctx.strokeStyle = "rgba(255, 224, 120, 0.95)";
@@ -1289,6 +1343,15 @@ export function BattleView({ meta, features, levels, ui, onUi }: ViewProps) {
       sendFeatures({ upsertProps: [prop] }, o.propGmOnly ? "Add GM-only object" : "Add object");
       return;
     }
+    if (o.tool === "select" && !e.shiftKey) {
+      // a selected wall's corner (or a path's point) under the pointer: dragging it moves the corner, the doors in the wall keeping their place along it
+      const h = handleAt(p.x, p.y);
+      if (h) {
+        corner.current = { ...h, to: h.from };
+        drag.current = { mode: "corner", sx: p.x, sy: p.y, ox: v.ox, oy: v.oy, ax: h.from[0], ay: h.from[1], lastX: q.x, lastY: q.y };
+        return;
+      }
+    }
     if (o.tool === "select") {
       const id = hitTest(p.x, p.y), f = featRef.current;
       const cur = { selected: o.selected, multi: o.multi }, curIds = selectionIds(cur);
@@ -1326,6 +1389,12 @@ export function BattleView({ meta, features, levels, ui, onUi }: ViewProps) {
     if (d?.mode === "trace") { traceCtl.move(q); return; }
     if (uiRef.current.tool === "measure" && !d) { measureCtl.move(rulerPoint(q, e.shiftKey)); requestDraw(); }
     if (d?.mode === "scatter") { scatterStroke.current?.at(q.x, q.y); requestDraw(); return; }
+    if (d?.mode === "corner" && corner.current) {
+      const free = e.altKey || e.shiftKey; // (half a square at a time; Shift or Alt: anywhere)
+      corner.current.to = free ? [q.x, q.y] : [snap(q.x, 0.5), snap(q.y, 0.5)];
+      requestDraw();
+      return;
+    }
     if (d?.mode === "pan") {
       viewRef.current = { ...viewRef.current, ox: d.ox + p.x - d.sx, oy: d.oy + p.y - d.sy };
     } else if (d?.mode === "brush") {
@@ -1361,6 +1430,21 @@ export function BattleView({ meta, features, levels, ui, onUi }: ViewProps) {
       return;
     }
     if (d?.mode === "brush") send({ t: "txn_end" } as never);
+    if (d?.mode === "corner") {
+      const c = corner.current, f = featRef.current;
+      corner.current = null;
+      if (c && Math.hypot(c.to[0] - c.from[0], c.to[1] - c.from[1]) > 0.01) {
+        if (c.kind === "wall") {
+          const changed = moveWallCorner(f.walls ?? [], c.from, c.to);
+          if (changed.length) sendFeatures({ upsertWalls: changed }, "Move a wall corner");
+        } else {
+          const pa = f.paths?.find((x) => x.id === c.id);
+          if (pa) sendFeatures({ upsertPaths: [{ ...pa, points: pa.points.map((pt, i) => (i === c.index ? c.to : pt)) }] }, "Move a path point");
+        }
+      }
+      requestDraw();
+      return;
+    }
     if (d?.mode === "move" && d.ids && spec) {
       const mg = moveGroup.current, f = featRef.current;
       if (mg && (mg.dx || mg.dy)) {

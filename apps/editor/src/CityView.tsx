@@ -32,6 +32,7 @@ import { ask, notice } from "./dialogs.tsx";
 import { CityExportDialog } from "./cityExport.tsx";
 import { StatusBar, zoomPercent } from "./StatusBar.tsx";
 import { focusBus, viewForBox } from "./focusBus.ts";
+import { recallView, rememberView } from "./viewMemory.ts";
 import { cityLength, measureCtl } from "./measure.ts";
 import { drawFog, drawRevealOutlines, openPlayerScreen } from "./fogDraw.ts";
 import { revealCtl } from "./revealUi.tsx";
@@ -370,7 +371,7 @@ export function CityView({ meta, features, ui, onUi, labelScale = 1, children }:
       masks.set(id, c);
     }
     groundMasks.current = masks;
-    if (fittedFor.current !== m.id) fit();
+    if (fittedFor.current !== m.id) restoreOrFit();
     setLoadedId(m.id);
     requestDraw();
   }, [requestDraw]);
@@ -413,6 +414,14 @@ export function CityView({ meta, features, ui, onUi, labelScale = 1, children }:
   const [zoomPct, setZoomPct] = useState<number | null>(null);
   const zoomShown = useRef<number | null>(null);
   /** Draw the city on the screen, or (with a target) into a tile of a picture export. */
+  /** A map opened again: the view it was left at (viewMemory.ts), else fitted. */
+  function restoreOrFit() {
+    const wrap = wrapRef.current, m = metaRef.current;
+    const saved = wrap && m ? recallView(m.id, wrap.clientWidth, wrap.clientHeight) : null;
+    if (saved && m) { viewRef.current = saved; fittedFor.current = m.id; return; }
+    fit();
+  }
+
   function draw(target?: CityPaintTarget) {
     if (!target) { const z = zoomPercent(viewRef.current.scale * 100); if (z !== zoomShown.current) { zoomShown.current = z; setZoomPct(z); } }
     const cv = canvasRef.current, wrap = wrapRef.current, m = metaRef.current;
@@ -426,6 +435,7 @@ export function CityView({ meta, features, ui, onUi, labelScale = 1, children }:
       ctx = cv.getContext("2d")!;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       v = viewRef.current;
+      if (m && fittedFor.current === m.id) rememberView(m.id, v, W, H);
     }
     ctx.fillStyle = "#0d0d10";
     ctx.fillRect(0, 0, W, H);

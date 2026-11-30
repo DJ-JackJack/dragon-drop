@@ -7,7 +7,7 @@ import {
   type ChangeEntry, type ChatItem, type ChatSettings, type CheckpointInfo, type ClaudeState, type ClientMsg, type Features, type LevelsFile, type MapMeta,
   type ProjectInfo, type Rect, type RefInfo, type Selection, type ServerMsg, type Usage, type PrefabInfo, type GenerateRequest, HeightField, type RiverPath, decodeFrame, decodeFrameHeader, emptyUsage, selectionShape,
   PICTURE_HEAD_BYTES, pictureKind, referencePictureProblem, type LakeShape, type MapLabel, type NamedWater, type RiverSize, EDIT_MESSAGES, IMAGE_HEAD_BYTES, imageSize,
-  type CompareResult, type Units, cleanUnits, DEFAULT_UNITS, distUnit, fmtHeight, fromKm, unitsFor, applyDerivedPatchPacked, type CityWaterRequest,
+  type CompareResult, type Units, cleanUnits, DEFAULT_UNITS, distUnit, fmtHeight, fromKm, unitsFor, applyDerivedPatchPacked, type CityWaterRequest, type MapProblem,
 } from "@mapmaker/core";
 import { repaintNeeded } from "./metaDiff.ts";
 import { waterNote } from "./cityWaterUi.ts";
@@ -60,6 +60,8 @@ export interface AppState {
   carving: boolean;
   /** A settlement's water is being worked out (the Water tool). */
   waterBusy: boolean;
+  /** Check my map: what the server found on a map (or that it is looking). */
+  mapCheck: { projectId: string; busy: boolean; problems: MapProblem[] | null } | null;
   /** The AI assistant's questions waiting for the DM's OK (tools risky.ts), oldest first, with when each arrived (AskBox.tsx). */
   asks: { id: string; via: "chat" | "mcp"; tool: string; text: string; waitMs: number; at: number; map?: string; note?: string; undoable?: boolean }[];
   /** "Allow all" is on: that assistant's risky changes that Undo can take back go ahead without asking until it finishes the request (or `until`). */
@@ -91,7 +93,7 @@ const initial: AppState = {
   connected: false, meta: null, projects: [], changes: [], earlierChanges: [], seq: 0, canUndo: false, canRedo: false, refs: [],
   chat: [], chatSettings: { model: "claude-opus-5-5", effort: "medium" }, chatBusy: false, usage: emptyUsage(),
   apiKeyConfigured: false, error: null, savedAt: 0, storedAt: 0, changedAt: 0, saveFailed: false, checkpoints: [], derivedVersion: 0, features: { places: [], labels: [] }, levels: null, claude: "unknown",
-  selection: null, selectionLock: false, lockPref: loadLockPref(), pictureNote: null, groundBusy: false, traceCompare: { busy: false, result: null, metric: "roofs", shown: false, at: 0 }, water: null, carving: false, waterBusy: false, asks: [], allowAll: null, unitsPref: loadUnitsPref(),
+  selection: null, selectionLock: false, lockPref: loadLockPref(), pictureNote: null, groundBusy: false, traceCompare: { busy: false, result: null, metric: "roofs", shown: false, at: 0 }, water: null, carving: false, waterBusy: false, mapCheck: null, asks: [], allowAll: null, unitsPref: loadUnitsPref(),
   prefabs: null, prefabsSkipped: [], prefabAsk: null, prefabSaved: null, generated: null, playerRect: null, playerRoute: null,
 };
 
@@ -209,6 +211,13 @@ class Store {
 
   /** A short note at the bottom of the window (it goes by itself). */
   note(text: string, ms = 5000) { this.set({ pictureNote: { text, busy: false, at: Date.now(), ms } }); }
+  /** Check my map (the answer is `map_checked`). */
+  checkMap() {
+    const id = this.state.meta?.id;
+    if (!id) return;
+    this.set({ mapCheck: { projectId: id, busy: true, problems: this.state.mapCheck?.projectId === id ? this.state.mapCheck.problems : null } });
+    this.send({ t: "check_map" });
+  }
   /** Water that follows the settlement's land (the answer is `city_water_done`, or an error). */
   cityWater(req: CityWaterRequest) { this.set({ waterBusy: true }); this.send({ t: "city_water", req }); }
   /** Colour the open settlement's ground from its trace picture (the answer is `ground_sampled`). */
@@ -449,6 +458,9 @@ class Store {
       case "trace_compared":
         this.set({ traceCompare: { ...this.state.traceCompare, busy: false, ...(m.result ? { result: m.result, error: undefined, shown: true, at: Date.now() } : { error: m.error ?? "It couldn't be measured." }) } });
         break;
+      case "map_checked":
+        if (this.state.meta) this.set({ mapCheck: { projectId: this.state.meta.id, busy: false, problems: m.problems } });
+        break;
       case "city_water_done":
         this.set({ waterBusy: false, pictureNote: { text: waterNote(m.report, unitsFor(this.state.meta, this.state.unitsPref)), busy: false, at: Date.now(), ms: 9000 } });
         break;
@@ -548,7 +560,7 @@ class Store {
         break;
       }
       case "error":
-        this.set({ error: m.message, carving: false, waterBusy: false, ...(this.state.generated?.busy && { generated: { ...this.state.generated, busy: false } }) });
+        this.set({ error: m.message, carving: false, waterBusy: false, ...(this.state.mapCheck?.busy && { mapCheck: { ...this.state.mapCheck, busy: false } }), ...(this.state.generated?.busy && { generated: { ...this.state.generated, busy: false } }) });
         break;
     }
   }

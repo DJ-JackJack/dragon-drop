@@ -250,6 +250,13 @@ export class ProjectStore {
   }
 
   /** A battlemap's levels file (levels.json). A map with none has one level, "Ground floor". One that can't be read is set aside, never overwritten. */
+  /** A battlemap's levels, only read: an unreadable list reads as one level and nothing is set aside (looking never writes). */
+  async peekLevels(id: string): Promise<LevelsFile> {
+    const f = path.join(this.dir(id), "levels.json");
+    if (!existsSync(f)) return defaultLevels();
+    try { return cleanLevels(JSON.parse(await readFile(f, "utf8"))) ?? defaultLevels(); } catch { return defaultLevels(); }
+  }
+
   async readLevels(id: string): Promise<LevelsFile> {
     const f = path.join(this.dir(id), "levels.json");
     if (!existsSync(f)) return defaultLevels();

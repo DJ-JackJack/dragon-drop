@@ -48,6 +48,7 @@ export function ShortcutHelp({ battle, city = false, onClose }: { battle: boolea
           <Row keys={["Ctrl+D"]} what={city ? "Duplicate the selection, 5 m along and down" : "Duplicate the selection, a little along and down"} />
           {city && <Row keys={["Q", "E"]} what="Turn the selected buildings (or the one you are about to place) 15° left / right. Arrow keys nudge the selection half a metre (Shift: 5 m)" />}
           <Row keys={["Ctrl+S"]} what="Save now (the map also saves itself a moment after every change)" />
+          <Row keys={["Ctrl+K"]} what="Find anything: a tool, a setting, a part of the Map panel, a place, street or building, another map" />
           <Row keys={["[", "]"]} what="Smaller / larger brush" />
           {!city && <Row keys={["G"]} what="Show or hide the grid" />}
           <Row keys={["Esc"]} what="Cancel what you are drawing, or clear the selection" />

@@ -35,6 +35,8 @@ A settlement map has its own tools (the sheet from `?` lists them): `H` Pan, `V`
 | Copy, paste, duplicate | `Ctrl+C`, `Ctrl+V` (lands under the pointer), `Ctrl+D` (a copy a little along and down). Battlemap: objects, lights, walls and light zones; room notes (they are numbered) and floors are not copied. World map: places (the copy is named "<name> (copy)") and labels. Each is one undo step. If you copied a picture (in a browser or another program) after copying map things, `Ctrl+V` adds the picture to References instead: whichever you copied last is pasted |
 | Show or hide the trace picture | `U` (the trace picture is a reference picture laid over the map with **Trace over map**; its bar under the map lines it up) |
 | Save now | `Ctrl+S` (the map also saves itself a moment after every change; you get a "Saved" note when it is on disk) |
+| Move a wall's corner (battlemaps) | Select a wall or path: its corners show as small squares; drag one (half a square at a time, `Shift` or `Alt` anywhere); doors in the wall keep their place along it |
+| Find anything | `Ctrl+K` (or Find in the top bar): a tool, a setting, a part of the Map panel, a place, label, street, building, room note or another map, by name; Enter goes there |
 | Brush size | `[` and `]` (also the Ground and Realm brushes), the slider, or type it in the box beside the slider |
 | Grid on or off | `G` |
 | Cancel, clear the selection (and stop comparing with another map) | `Esc` |

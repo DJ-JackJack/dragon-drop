@@ -40,6 +40,35 @@ function contentOf(ops: PdfOp[], images: Map<PdfOp, string>): string {
   return out.join("\n");
 }
 
+/**
+ * Plain text as a PDF to print (US Letter): a title, then the text's lines wrapped at about 90 characters; a line starting with "#" is a heading. Markdown's
+ * emphasis marks are dropped.
+ */
+export function textPdf(title: string, text: string): Uint8Array {
+  const W = 612, H = 792, M = 54, pages: PdfPage[] = [];
+  let page: PdfPage = { w: W, h: H, ops: [] }, y = H - M;
+  pages.push(page);
+  const line = (t: string, size: number, gray = 0) => {
+    if (y - size < M) { page = { w: W, h: H, ops: [] }; pages.push(page); y = H - M; }
+    page.ops.push({ t: "text", x: M, y, size, text: t, gray });
+    y -= size + 4;
+  };
+  line(title, 16);
+  y -= 6;
+  for (const raw of text.replace(/\r/g, "").split("\n")) {
+    const heading = /^#+\s*/.test(raw), s = raw.replace(/^#+\s*/, "").replace(/\*\*|__|\*|`/g, "");
+    if (!s.trim()) { y -= 6; continue; }
+    const words = s.split(/\s+/);
+    let cur = "";
+    for (const w of words) {
+      if (cur && cur.length + w.length + 1 > (heading ? 70 : 92)) { line(cur, heading ? 13 : 10.5); cur = ""; }
+      cur = cur ? `${cur} ${w}` : w;
+    }
+    if (cur) line(cur, heading ? 13 : 10.5);
+  }
+  return writePdf(pages, title);
+}
+
 /** The pages as a PDF file. */
 export function writePdf(pages: PdfPage[], title = "Dragon Drop map"): Uint8Array {
   const enc = new TextEncoder();

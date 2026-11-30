@@ -14,6 +14,8 @@ export interface MapGrid {
   orient?: HexOrient;
   /** Line strength 0.1 to 1 (default 0.5). */
   opacity?: number;
+  /** Hex grids: each hex numbered, column then row, the way hexcrawl games write it (hexKey.ts). */
+  numbers?: boolean;
 }
 
 export const MI_PER_KM = 0.621371;

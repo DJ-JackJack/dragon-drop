@@ -18,10 +18,10 @@ export const SETTINGS_TABS: readonly (readonly [SettingsTab, string])[] = [
   ["help", "Help and updates"],
 ];
 
-export function DesktopSettings({ onClose }: { onClose: () => void }) {
+export function DesktopSettings({ onClose, initialTab }: { onClose: () => void; /** Open on this tab (Find anything); else the first. */ initialTab?: string }) {
   const bridge = window.dragonDrop!;
   const [s, setS] = useState<Settings | null>(null);
-  const [tab, setTab] = useState<SettingsTab>("ai");
+  const [tab, setTab] = useState<SettingsTab>(() => (SETTINGS_TABS.some(([id]) => id === initialTab) ? (initialTab as SettingsTab) : "ai"));
   const [key, setKey] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);

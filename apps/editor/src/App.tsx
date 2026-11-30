@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { groundCtl } from "./groundUi.ts";
 import { realmCtl } from "./realmUi.ts";
-import { LAND_STARTS, type LandStart, citySizeForPlace, placeKind, selectionFromIds, type Features, type LabelKind, type LineKind, type MapMeta, type PlaceType, type Rect, type RefInfo, type SelectableShape, type SelectedFeatureKind, lineLengthKm, planRegional, MI_PER_KM, distUnit, distWord, fmtLen, fmtTable, fromFt, fromKm, fromM, lenUnit, lenWord, toFt, toKm, toM, unitsFor } from "@mapmaker/core";
+import { type ChangeEntry, LAND_STARTS, type LandStart, citySizeForPlace, placeKind, selectionFromIds, type Features, type LabelKind, type LineKind, type MapMeta, type PlaceType, type Rect, type RefInfo, type SelectableShape, type SelectedFeatureKind, lineLengthKm, planRegional, MI_PER_KM, distUnit, distWord, fmtLen, fmtTable, fromFt, fromKm, fromM, lenUnit, lenWord, toFt, toKm, toM, unitsFor } from "@mapmaker/core";
 import { SketchDialog } from "./SketchDialog.tsx";
 import { PICTURE_RULE, References } from "./References.tsx";
 import { onBeforeCopy, onBeforePaste, onCopyEvent, onPasteEvent } from "./clipboard.ts";
@@ -9,7 +9,7 @@ import { traceCtl } from "./trace.ts";
 import { Brand } from "./Brand.tsx";
 import { type RightTab, RightPanel, defaultTab } from "./RightPanel.tsx";
 import { OtherMaps } from "./CompareMaps.tsx";
-import { DesktopSettings } from "./DesktopSettings.tsx";
+import { DesktopSettings, SETTINGS_TABS } from "./DesktopSettings.tsx";
 import { MapUnitsChoice, unitsNow, useUnitsPref } from "./units.tsx";
 import { AssetPanel } from "./AssetPanel.tsx";
 import { CityView } from "./CityView.tsx";
@@ -25,6 +25,10 @@ import type { RiverSize } from "@mapmaker/core";
 import { type AreaShape, type Brush, type Tool, MapView, worldViewBox } from "./MapView.tsx";
 import { PlayerScreenBox } from "./revealUi.tsx";
 import { cityLineActions, worldLineActions } from "./lineUi.ts";
+import { recallTool, rememberTool } from "./viewMemory.ts";
+import { FindAnything } from "./FindAnything.tsx";
+import { CheckMapBox } from "./CheckMap.tsx";
+import { PrepPackBox } from "./PrepPack.tsx";
 import { type ToolDef, TOOL_GROUPS } from "./toolDefs.ts";
 import { ShortcutHelp } from "./ShortcutHelp.tsx";
 import { SelectionBar } from "./SelectionBar.tsx";
@@ -140,6 +144,21 @@ export function App() {
   const onBui = useCallback((p: Partial<BattleUi>) => setBui((b) => ({ ...b, ...p })), []);
   useEffect(() => setBui((b) => (b.selected || b.multi.length ? { ...b, selected: null, multi: [] } : b)), [s.meta?.id, s.levels?.active]);
   useEffect(() => { if (isBattle && bui.tool === "prop" && !bui.asset) openAssets("objects"); }, [bui.tool]);
+  // reopen each map where you left it: its tool too (viewMemory.ts; the views keep their own spot and zoom). On opening a map its own tool comes back; then
+  // each change of tool is remembered for the map open (not on the opening itself, which would give the new map the old map's tool)
+  const toolMapRef = useRef<string | null>(null);
+  useEffect(() => {
+    const id = s.meta?.id;
+    if (!id || toolMapRef.current === id) return;
+    toolMapRef.current = id;
+    const t = recallTool(id);
+    if (!t) return;
+    if (s.meta?.kind === "city") { if (CITY_TOOL_DEFS.some((x) => x.id === t)) setCui((c) => ({ ...c, tool: t as CityUi["tool"] })); }
+    else if (s.meta?.kind === "battle") { if (BATTLE_TOOLS.some((x) => x.id === t)) setBui((b) => ({ ...b, tool: t as BattleUi["tool"] })); }
+    else if (TOOLS.some((x) => x.id === t)) setTool(t as Tool);
+  }, [s.meta?.id, s.meta?.kind]);
+  const toolNow = isCity ? cui.tool : isBattle ? bui.tool : tool;
+  useEffect(() => { const id = toolMapRef.current; if (id && id === store.getState().meta?.id) rememberTool(id, toolNow); }, [toolNow]);
   const [newOpen, setNewOpen] = useState(false);
   const [sketchRef, setSketchRef] = useState<RefInfo | null>(null);
   // regional maps: the ones made from this map, and a note while a new one is being built
@@ -176,6 +195,8 @@ export function App() {
   const desktop = typeof window !== "undefined" ? window.dragonDrop : undefined;
   const assist = useAssist(s, !!desktop);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsTab, setSettingsTab] = useState<string | null>(null);
+  const [findOpen, setFindOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
   // Ctrl+S: the server says when the map is on disk; show that for a moment
   const [savedFlash, setSavedFlash] = useState(false);
@@ -278,6 +299,7 @@ export function App() {
       const mod = e.ctrlKey || e.metaKey;
       if (mod && e.key.toLowerCase() === "z") { e.preventDefault(); store.send({ t: e.shiftKey ? "redo" : "undo" }); return; }
       if (mod && e.key.toLowerCase() === "y") { e.preventDefault(); store.send({ t: "redo" }); return; }
+      if (mod && e.key.toLowerCase() === "k") { e.preventDefault(); setFindOpen(true); return; }
       if (mod) return;
       if (e.key === "?") { e.preventDefault(); setHelpOpen((o) => !o); return; }
       if (e.key.toLowerCase() === "u" && !e.altKey && store.getState().features.trace) { traceCtl.toggleShown(); return; } // show or hide the trace picture
@@ -320,7 +342,7 @@ export function App() {
   return (
     <div className="app">
       <TopBar
-        s={s} onNew={() => setNewOpen(true)} onHelp={() => setHelpOpen(true)} onSettings={desktop ? () => setSettingsOpen(true) : undefined}
+        s={s} onNew={() => setNewOpen(true)} onHelp={() => setHelpOpen(true)} onFind={() => setFindOpen(true)} onSettings={desktop ? () => setSettingsOpen(true) : undefined}
         mapOpen={mapOpen} onMap={setMapOpen} claudeOpen={claudeOpen} onClaude={setClaudeOpen} claudeDot={assist.ready}
       />
       {isCity && s.meta && <CityToolBar ui={cui} onUi={onCui} />}
@@ -485,8 +507,10 @@ export function App() {
           )}
 
           </>}
+          {s.meta && <CheckMapBox meta={s.meta} onPick={(id) => { if (isCity) onCui({ selected: [id], tool: "select" }); else if (isBattle) onBui({ ...selectionFromIds([id]), tool: "select" }); else onSelect(id); }} />}
           {s.meta && !isBattle && <PlayerScreenBox meta={s.meta} view={() => { if (!isCity) return worldViewBox.current; const b = cityViewBox.current; return b ? { x: b.x0, y: b.y0, w: b.x1 - b.x0, h: b.y1 - b.y0 } : null; }} />}
           {s.meta && <OtherMaps meta={s.meta} projects={s.projects} />}
+          {s.meta && <PrepPackBox meta={s.meta} projects={s.projects} />}
           {s.meta && <DeleteMap meta={s.meta} />}
 
                 </div>
@@ -529,12 +553,24 @@ export function App() {
             <h3>History</h3>
             <div className="history" data-testid="history">
               {s.changes.length === 0 && s.earlierChanges.length === 0 && <p className="muted">No changes yet.</p>}
-              {[...s.changes].reverse().map((c) => (
-                <div key={`${c.seq}-${c.kind}-${c.time}`} className={`hist ${c.kind}`}>
-                  <span className={`who ${c.author}`}>{c.author === "user" ? "You" : c.author === "claude" ? capital(forAssistant("Claude")) : "System"}</span>
-                  <span className="what">{c.label}</span>
-                </div>
-              ))}
+              {historyRuns([...s.changes].reverse()).map((run) => {
+                const row = (c: ChangeEntry) => (
+                  <div key={`${c.seq}-${c.kind}-${c.time}`} className={`hist ${c.kind}`}>
+                    <span className={`who ${c.author}`}>{c.author === "user" ? "You" : c.author === "claude" ? capital(forAssistant("Claude")) : "System"}</span>
+                    <span className="what">{c.label}</span>
+                  </div>
+                );
+                // the AI's edits for one request, together: Undo it all takes them back at once
+                return run.group && run.items.length >= 2 ? (
+                  <div key={`g-${run.group}-${run.items[0].seq}`} className="hist-group" data-testid="hist-group">
+                    <div className="hist-group-head">
+                      <span className="muted">{capital(forAssistant("Claude"))}'s request: {run.items.length} changes</span>
+                      <button className="ghost" onClick={() => store.send({ t: "undo_group", group: run.group! })} title={forAssistant("Undo everything Claude changed while answering this request (as far as these are the latest changes)")} data-testid="hist-undo-group">Undo it all</button>
+                    </div>
+                    {run.items.map(row)}
+                  </div>
+                ) : run.items.map(row);
+              })}
               {s.earlierChanges.length > 0 && (
                 <>
                   <p className="muted hist-earlier-note" data-testid="history-earlier">Before you last switched to another map (these can't be undone now; a checkpoint or a backup can bring an earlier state back):</p>
@@ -563,7 +599,30 @@ export function App() {
       {newOpen && <NewMapDialog onClose={() => setNewOpen(false)} />}
       {waterPick && <WaterNameBox pick={waterPick} onClose={() => setWaterPick(null)} onNamed={(id) => { setWaterPick(null); onSelect(id); }} />}
       {cityHere && <CityHereDialog spot={cityHere} onClose={() => setCityHere(null)} onMake={(name) => { setMaking(name); setCityHere(null); }} />}
-      {settingsOpen && desktop && <DesktopSettings onClose={() => setSettingsOpen(false)} />}
+      {settingsOpen && desktop && <DesktopSettings initialTab={settingsTab ?? undefined} onClose={() => { setSettingsOpen(false); setSettingsTab(null); }} />}
+      {findOpen && (
+        <FindAnything
+          kind={isCity ? "city" : isBattle ? "battle" : "world"} meta={s.meta} features={s.features} projects={s.projects}
+          toolGroups={isCity ? CITY_TOOL_GROUPS : isBattle ? BATTLE_TOOL_GROUPS : TOOL_GROUPS} settings={desktop ? SETTINGS_TABS : []}
+          onClose={() => setFindOpen(false)}
+          onTool={(id) => { if (isCity) onCui({ tool: id as CityUi["tool"] }); else if (isBattle) onBui({ tool: id as BattleUi["tool"] }); else setTool(id as Tool); }}
+          onThing={(id) => { if (isCity) onCui({ selected: [id], tool: "select" }); else if (isBattle) onBui({ ...selectionFromIds([id]), tool: "select" }); else onSelect(id); }}
+          onMap={(id) => store.send({ t: "open_project", id })}
+          onSettings={(tab) => { setSettingsTab(tab); setSettingsOpen(true); }}
+          onSection={(testId, tab) => {
+            setMapOpen(true);
+            setMapTab(tab ?? "map");
+            // (after the panel has opened on that tab)
+            window.setTimeout(() => {
+              const el = document.querySelector(`[data-testid="${testId}"]`);
+              if (!el) return;
+              el.scrollIntoView({ behavior: "smooth", block: "center" });
+              el.classList.add("found-flash");
+              window.setTimeout(() => el.classList.remove("found-flash"), 1600);
+            }, 80);
+          }}
+        />
+      )}
       {helpOpen && <ShortcutHelp battle={isBattle} city={isCity} onClose={() => setHelpOpen(false)} />}
       {sketchRef && <SketchDialog refInfo={sketchRef} mapHasLand={mapHasLand()} onClose={() => setSketchRef(null)} />}
       <DialogHost />
@@ -584,8 +643,19 @@ export function App() {
   );
 }
 
-function TopBar({ s, onNew, onHelp, onSettings, mapOpen, onMap, claudeOpen, onClaude, claudeDot }: {
-  s: AppState; onNew: () => void; onHelp: () => void; onSettings?: () => void;
+/** The History's rows, the AI's edits for one request kept together (newest first, as shown). */
+function historyRuns(changes: ChangeEntry[]): { group?: string; items: ChangeEntry[] }[] {
+  const out: { group?: string; items: ChangeEntry[] }[] = [];
+  for (const c of changes) {
+    const last = out[out.length - 1];
+    if (c.group && c.kind === "edit" && last?.group === c.group) last.items.push(c);
+    else out.push({ ...(c.group && c.kind === "edit" && { group: c.group }), items: [c] });
+  }
+  return out;
+}
+
+function TopBar({ s, onNew, onHelp, onFind, onSettings, mapOpen, onMap, claudeOpen, onClaude, claudeDot }: {
+  s: AppState; onNew: () => void; onHelp: () => void; onFind?: () => void; onSettings?: () => void;
   mapOpen: boolean; onMap: (on: boolean) => void; claudeOpen: boolean; onClaude: (on: boolean) => void; claudeDot: boolean;
 }) {
   return (
@@ -609,6 +679,7 @@ function TopBar({ s, onNew, onHelp, onSettings, mapOpen, onMap, claudeOpen, onCl
         Claude{claudeDot && !claudeOpen ? <span className="tab-dot" title="Claude has suggestions for you"> ●</span> : null}
       </button>
       <span className={`conn ${s.connected ? "ok" : "bad"}`} title={s.connected ? "Connected to the map server" : "Reconnecting to the map server…"}>{s.connected ? "Connected" : "Reconnecting…"}</span>
+      {onFind && <button className="ghost" onClick={onFind} title="Find a tool, a setting, a place, a street or another map (Ctrl+K)" aria-label="Find anything" data-testid="find-button"><span aria-hidden="true">⌕</span><span className="tb-word"> Find</span></button>}
       <button className="ghost" onClick={onHelp} title="Keyboard and mouse controls (?)" data-testid="shortcuts-button">?</button>
       {onSettings && <button className="ghost" onClick={onSettings} title="API key, maps folder, Claude Code connection" data-testid="settings-button"><span className="tb-icon" aria-hidden="true">⚙</span><span className="tb-word">Settings</span></button>}
     </header>

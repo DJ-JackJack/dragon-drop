@@ -1,5 +1,5 @@
 /** Square and hex grid overlays (the grid setting lives in the map's meta). */
-import { type MapGrid, gridCellPx, hexCorners, hexCentre } from "@mapmaker/core";
+import { type MapGrid, gridCellPx, hexCorners, hexCentre, hexDigits, hexLabel } from "@mapmaker/core";
 
 export interface GridView {
   /** Screen px per map px. */
@@ -36,6 +36,10 @@ export function drawMapGrid(ctx: CanvasRenderingContext2D, g: MapGrid | undefine
   const sx = (x: number) => v.ox + x * v.scale, sy = (y: number) => v.oy + y * v.scale;
 
   const path = new Path2D();
+  /** Hexcrawl numbers, once a hex is big enough on screen to read one: where each goes (screen px) and what it says. */
+  const numbers: [number, number, string][] = [];
+  const numbered = g.type === "hex" && !!g.numbers && cs >= 26;
+  const digits = numbered ? hexDigits(v.mapWidth, v.mapHeight, size, g.orient ?? "pointy") : 2;
   if (g.type === "square") {
     for (let k = Math.ceil(x0 / size); k * size <= x1; k++) { path.moveTo(sx(k * size), sy(y0)); path.lineTo(sx(k * size), sy(y1)); }
     for (let k = Math.ceil(y0 / size); k * size <= y1; k++) { path.moveTo(sx(x0), sy(k * size)); path.lineTo(sx(x1), sy(k * size)); }
@@ -50,6 +54,7 @@ export function drawMapGrid(ctx: CanvasRenderingContext2D, g: MapGrid | undefine
       for (let c = c0; c <= c1; c++) {
         const [cx, cy] = hexCentre(c, r, size, orient);
         const pts = hexCorners(cx, cy, size, orient);
+        if (numbered && c >= -1 && r >= -1 && cx >= 0 && cy >= 0 && cx <= v.mapWidth && cy <= v.mapHeight) numbers.push([sx(cx), sy(cy - size * 0.32), hexLabel(c, r, digits)]);
         path.moveTo(sx(pts[0][0]), sy(pts[0][1]));
         for (let i = 1; i < 6; i++) path.lineTo(sx(pts[i][0]), sy(pts[i][1]));
         path.closePath();
@@ -69,6 +74,15 @@ export function drawMapGrid(ctx: CanvasRenderingContext2D, g: MapGrid | undefine
   ctx.strokeStyle = `rgba(14, 18, 30, ${strength})`;
   ctx.lineWidth = fine ? 0.8 : 1;
   ctx.stroke(path);
+  if (numbers.length) {
+    ctx.font = `600 ${Math.max(8, Math.min(13, cs * 0.15)).toFixed(1)}px system-ui, sans-serif`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.75)";
+    ctx.fillStyle = `rgba(14, 18, 30, ${Math.min(1, strength + 0.3)})`;
+    for (const [x, y, t] of numbers) { ctx.strokeText(t, x, y); ctx.fillText(t, x, y); }
+  }
   ctx.restore();
   return true;
 }

@@ -16,6 +16,14 @@ import type { NamedWater } from "./waterNames.ts";
 import type { ParentLink } from "./regional.ts";
 import type { SketchParams } from "./sketch.ts";
 import type { CityWaterRequest } from "./cityWater.ts";
+
+/** A likely problem on the map (Check my map): what it is, where to look (the map's own units), the thing to select, and, only where it is safe and undoable, a fix. */
+export interface MapProblem {
+  what: string;
+  box?: { x0: number; y0: number; x1: number; y1: number };
+  id?: string;
+  fix?: { label: string; patch: import("./features.ts").FeaturesPatch };
+}
 import type { Selection } from "./selection.ts";
 import type { LevelsFile } from "./levels.ts";
 import type { RouteSurvey } from "./measure.ts";
@@ -95,7 +103,7 @@ export interface EditTarget { projectId?: string; level?: string }
  * and level on each; one meant for a map or level that is no longer open is refused, not done to the next one.
  */
 export const EDIT_MESSAGES = new Set([
-  "cmd", "txn_begin", "txn_end", "undo", "redo",
+  "cmd", "txn_begin", "txn_end", "undo", "redo", "undo_group", "check_map",
   "checkpoint_save", "checkpoint_restore", "carve_valleys", "draw_river", "route_line", "paint_cells", "city_water", "sketch_import", "selection",
   "level_set", "level_add", "level_update", "level_remove", "ref_rename", "ref_remove", "read_picture", "read_picture_as", "ground_from_picture", "compare_trace",
   "create_city_here", "create_battle_here", "create_battle_from_city", "create_regional", "regional_refresh", "duplicate_project", "chat_send",
@@ -155,6 +163,10 @@ export type ClientMsg =
   | { t: "player_view"; rect: { x: number; y: number; w: number; h: number } | null }
   /** The player screen: draw this route on it (the ruler's, in the map's own units, with its length in words), or none. Every editor is told (`player_route`). */
   | { t: "player_route"; route: { points: [number, number][]; label: string } | null }
+  /** Undo everything the AI changed while answering one request (ChangeEntry.group), as far as those are the latest changes. */
+  | { t: "undo_group"; group: string }
+  /** Check my map: the open map's likely problems (answered `map_checked`, to this editor only). */
+  | { t: "check_map" }
   /** A dungeon or cave over the battlemap level on screen (its floor, walls, doors and lights replaced), or a village on a settlement map (its streets and buildings replaced): one edit. Answered with `generated`. */
   | { t: "generate"; req: GenerateRequest }
   /** Battlemaps: save an area (squares) of the level on screen as a prefab. Answered with `prefab_saved`, or `prefab_exists` when the name is taken (send it again with `replace`). */
@@ -291,6 +303,8 @@ export type ServerMsg =
   | { t: "selection"; selection: Selection | null; lock: boolean }
   /** What `ground_from_picture` set: each ground's new colour and how many places it was measured at, or why it couldn't. */
   | { t: "ground_sampled"; colours?: Record<string, string>; samples?: Record<string, number>; error?: string }
+  /** Check my map's answer: the open map's likely problems, each with where it is and, where safe, a fix. */
+  | { t: "map_checked"; problems: MapProblem[] }
   /** What `city_water` did, in numbers and words. */
   | { t: "city_water_done"; report: Record<string, unknown> }
   /** The settlement against its trace picture, square by square (`compare_trace`), or why it couldn't be. */

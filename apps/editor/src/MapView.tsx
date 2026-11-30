@@ -33,6 +33,8 @@ import { measureCtl, worldLength } from "./measure.ts";
 import { drawFog, drawRevealOutlines, openPlayerScreen } from "./fogDraw.ts";
 import { revealCtl } from "./revealUi.tsx";
 import { drawSelectedLine } from "./lineUi.ts";
+import { recallView, rememberView } from "./viewMemory.ts";
+import { focusBus, viewForBox } from "./focusBus.ts";
 
 export type BrushTool = "raise" | "lower" | "smooth" | "flatten" | "land" | "water";
 /** Most screen px per map px (so a very fine grid can still be inspected). */
@@ -225,7 +227,9 @@ export function MapView({ meta, tool, brush, showGrid, onShowGrid, hillshade, sm
     compareCtl.redraw = requestDraw;
     revealCtl.redraw = requestDraw;
     const off = traceCtl.subscribe(requestDraw);
-    return () => { off(); if (traceCtl.redraw === requestDraw) traceCtl.redraw = () => {}; if (compareCtl.redraw === requestDraw) compareCtl.redraw = () => {}; if (revealCtl.redraw === requestDraw) revealCtl.redraw = null; };
+    // Find anything: bring a place, label or region into view (map px)
+    const offFocus = focusBus.listen((b) => { const w = wrapRef.current, m = metaRef.current; if (!w || !m) return; viewRef.current = viewForBox(viewRef.current, b, w.clientWidth, w.clientHeight, (Math.min(w.clientWidth / m.width, w.clientHeight / m.height) * 0.95) * 4, 0.05); requestDraw(); });
+    return () => { off(); offFocus(); if (traceCtl.redraw === requestDraw) traceCtl.redraw = () => {}; if (compareCtl.redraw === requestDraw) compareCtl.redraw = () => {}; if (revealCtl.redraw === requestDraw) revealCtl.redraw = null; };
   }, [requestDraw]);
   const traceMode = useSyncExternalStore(traceCtl.subscribe, () => traceCtl.state.mode);
 
@@ -268,7 +272,7 @@ export function MapView({ meta, tool, brush, showGrid, onShowGrid, hillshade, sm
       offRef.current = off;
     }
     c.setMap(hf.w, hf.h, m.seed, hf.data.slice(), v);
-    if (fittedFor.current !== m.id) fit();
+    if (fittedFor.current !== m.id) restoreOrFit();
     setLoadedId(m.id);
     requestDraw();
   }
@@ -401,12 +405,21 @@ export function MapView({ meta, tool, brush, showGrid, onShowGrid, hillshade, sm
   /** The bottom bar's zoom: screen pixels per map pixel, in percent (set only when it changes, so drawing doesn't re-render the view). */
   const [zoomPct, setZoomPct] = useState<number | null>(null);
   const zoomShown = useRef<number | null>(null);
+  /** A map opened again: the view it was left at (viewMemory.ts), else fitted. */
+  function restoreOrFit() {
+    const wrap = wrapRef.current, m = metaRef.current;
+    const saved = wrap && m ? recallView(m.id, wrap.clientWidth, wrap.clientHeight) : null;
+    if (saved && m) { viewRef.current = saved; fittedFor.current = m.id; return; }
+    fit();
+  }
+
   function draw() {
     const cv = canvasRef.current, wrap = wrapRef.current;
     if (!cv || !wrap) return;
     { const z = zoomPercent(viewRef.current.scale * 100); if (z !== zoomShown.current) { zoomShown.current = z; setZoomPct(z); } }
     const dpr = window.devicePixelRatio || 1;
     const W = wrap.clientWidth, H = wrap.clientHeight;
+    { const mm = metaRef.current; if (mm && fittedFor.current === mm.id) rememberView(mm.id, viewRef.current, W, H); }
     if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) {
       cv.width = Math.round(W * dpr);
       cv.height = Math.round(H * dpr);

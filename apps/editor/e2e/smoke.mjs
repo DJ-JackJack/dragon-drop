@@ -1435,6 +1435,21 @@ try {
     await page.keyboard.press("Escape");
   }
 
+  // Find anything (Ctrl+K) picks a tool by name; Check my map lists what it finds (or that nothing needs a look)
+  {
+    await page.bringToFront();
+    await page.locator('[data-testid="map-canvas"]').click({ position: { x: 5, y: 5 }, button: "middle" }); // (the keyboard on the map, not in a box)
+    await page.keyboard.press("Control+k");
+    await page.getByTestId("find-input").fill("ruler");
+    await page.getByTestId("find-results").getByText("Ruler", { exact: true }).waitFor({ timeout: 5000 });
+    await page.keyboard.press("Enter");
+    await page.getByTestId("find-anything").waitFor({ state: "detached", timeout: 5000 });
+    await page.getByTestId("measure-result").waitFor({ timeout: 5000 });
+    await page.getByTestId("check-map-run").click();
+    await page.locator('[data-testid="check-map-none"], [data-testid="check-map-list"]').first().waitFor({ timeout: 30000 });
+    await page.getByRole("button", { name: "Pan", exact: true }).click();
+  }
+
   // A line for "along here": the Select area tool's Line, clicked point by point and finished with a double-click; the selection bar says what it is and makes a
   // mountain range along it (one undo step, taken back)
   {

@@ -10,7 +10,7 @@ import {
   isBattle, isCity, routeWaypoints, sketchToHeights, textWidth, LAKE_AMOUNTS, type LakeAmount, type RoofStyle, type StreetKind,
   WIND_NAMES, type WindName, findStraits, findOuterCoasts, type StraitsResult,
   RIVER_SIZE_SHARE, type HydroSummary, type RiverSize, type RiverSource, landCellNear, resolveRiverSources,
-  type RoofPools, type BattleExportFormat, GROUND_INFO, PAINTABLE_GROUNDS, PLACE_KINDS, PLACE_TYPE_IDS, type Selection, type ViewInfo, cleanSelection, describeSelection, selectionFocusRect, selectionReport, selectionShape, cityLineFacts, landAt,
+  type RoofPools, type BattleExportFormat, GROUND_INFO, PAINTABLE_GROUNDS, PLACE_KINDS, PLACE_TYPE_IDS, type Selection, type ViewInfo, cleanSelection, describeSelection, selectionFocusRect, selectionReport, selectionShape, cityLineFacts, landAt, hexKey,
   type LakeShape, type NamedWater, type RiverNet, type LinkedMap, COPYABLE, copyFeaturesFrom, copyHeightsFrom, heightsFromState, mapTransform,
   MAX_SMOOTH_REACH_PX, TRAVEL_MODES, type TravelModeId, battleRoute, battleSpec, cityRoute, describeRoute, surveyRoute, travelEstimates,
   cleanNameSize, type Units, DEFAULT_UNITS, unitsFor, fmtTable, fmtLenBoth, tidy,
@@ -1575,6 +1575,17 @@ export const TOOLS = [
   }),
 
   define({
+    name: "hex_key",
+    description: "The hexcrawl key: each numbered hex (column then row, 0101...) that has a place in it, and its places. Needs a hex grid (set_grid type hex; numbers: true shows the numbers on the map).",
+    schema: z.object({}),
+    async run(ctx) {
+      const doc = ctx.session().doc;
+      if (doc.meta.grid?.type !== "hex") return fail("The map has no hex grid: set_grid with type hex first.");
+      return json({ hexes: hexKey(doc), numbered_on_the_map: !!doc.meta.grid.numbers });
+    },
+  }),
+
+  define({
     name: "set_grid",
     description:
       "Show a square or hex grid over the map (or turn it off). size_miles is the side of a square, or the distance across the flats of a " +
@@ -1584,14 +1595,16 @@ export const TOOLS = [
       size_miles: z.number().min(0.1).optional().describe("Cell size in miles (default: keep the current size, or a tidy size for this map)"),
       orientation: z.enum(["pointy", "flat"]).optional().describe("Hex grids: point on top (default) or flat edge on top"),
       opacity: z.number().min(0.1).max(1).optional().describe("Line strength (default 0.5)"),
+      numbers: z.boolean().optional().describe("Hex grids: number each hex column then row (0101, 0102...), as hexcrawl games write them (default: keep as it is)"),
     }),
     async run(ctx, i) {
       const meta = ctx.session().doc.meta;
       const widthMi = meta.width * meta.kmPerPx * MI_PER_KM;
       const cur = meta.grid;
+      const numbers = i.numbers ?? cur?.numbers;
       const grid: MapGrid = {
         type: i.type, sizeMi: clampGridSize(i.size_miles ?? cur?.sizeMi ?? niceGridSize(widthMi), widthMi),
-        orient: i.orientation ?? cur?.orient ?? "pointy", opacity: i.opacity ?? cur?.opacity ?? 0.5,
+        orient: i.orientation ?? cur?.orient ?? "pointy", opacity: i.opacity ?? cur?.opacity ?? 0.5, ...(numbers && i.type === "hex" && { numbers: true }),
       };
       const r = ctx.execute({ op: "set_meta", patch: { grid }, label: describeGrid(grid, unitsOf(ctx) === "metric") });
       return json({ change: r.seq, grid, cells_across_map: grid.type === "off" ? undefined : Math.round(widthMi / grid.sizeMi), cell_px: +gridCellPx(grid, meta.kmPerPx).toFixed(2) });
@@ -1862,7 +1875,7 @@ export function findTool(name: string): AnyTool | undefined {
 const WORLD_ONLY = new Set([
   "render_preview", "query_points", "create_regional_map", "generate_terrain", "import_sketch", "add_landmass", "add_mountain_range", "sculpt", "set_sea_level",
   "erode", "set_style", "set_climate", "create_battlemap_here", "compare_to_reference", "add_place", "update_place", "remove_place", "list_places", "add_label", "update_label", "remove_label",
-  "list_labels", "add_climate_region", "update_climate_region", "remove_climate_region", "list_climate_regions", "set_map_furniture", "set_grid", "route_road",
+  "list_labels", "add_climate_region", "update_climate_region", "remove_climate_region", "list_climate_regions", "set_map_furniture", "set_grid", "hex_key", "route_road",
   "add_line", "update_line", "remove_line", "list_lines", "export_gazetteer", "find_straits", "add_strait_reefs", "add_coast_reefs",
   "add_river_source", "update_river_source", "remove_river_source", "list_river_sources", "check_hydrology",
   "select_area", "clear_selection", "restore_area", "copy_from_map", ...WATER_TOOL_NAMES, ...REALM_TOOL_NAMES, ...GROUND_TOOL_NAMES,
