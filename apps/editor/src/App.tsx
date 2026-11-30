@@ -147,7 +147,7 @@ export function App() {
     if (!p || !id || p.map !== id) return;
     store.pendingFocus = null;
     const t = setTimeout(() => {
-      if (p.area) store.setSelection({ kind: "area", shape: { type: "rect", ...p.area } });
+      if (p.select) store.setSelection(p.select);
       focusBus.show(p.box);
     }, 400);
     return () => clearTimeout(t);
@@ -168,8 +168,8 @@ export function App() {
     const id = s.meta?.id;
     if (!id || toolMapRef.current === id) return;
     toolMapRef.current = id;
-    const t = recallTool(id);
-    if (!t) return;
+    // a map with no tool of its own opens with Pan, not the last map's tool (found trying 0.1.17: a world map opened with Battlemap here still on, a click from making a battlemap)
+    const t = recallTool(id) ?? "pan";
     if (s.meta?.kind === "city") { if (CITY_TOOL_DEFS.some((x) => x.id === t)) setCui((c) => ({ ...c, tool: t as CityUi["tool"] })); }
     else if (s.meta?.kind === "battle") { if (BATTLE_TOOLS.some((x) => x.id === t)) setBui((b) => ({ ...b, tool: t as BattleUi["tool"] })); }
     else if (TOOLS.some((x) => x.id === t)) setTool(t as Tool);
@@ -711,8 +711,10 @@ function TopBar({ s, onNew, onHelp, onFind, onSettings, mapOpen, onMap, claudeOp
 function NewMapDialog({ onClose }: { onClose: () => void }) {
   const [kind, setKind] = useState<"world" | "battle" | "city">("world");
   const [name, setName] = useState("New Map");
-  const [cw, setCw] = useState(600);
-  const [ch, setCh] = useState(400);
+  const u = useUnitsPref();
+  // (round figures in the units shown: 600 x 400 m came out 1,969 x 1,312 ft, found trying 0.1.17)
+  const [cw, setCw] = useState(() => (u === "metric" ? 600 : toM(2000, u)));
+  const [ch, setCh] = useState(() => (u === "metric" ? 400 : toM(1300, u)));
   const [cityLand, setCityLand] = useState<LandStart>("gentle");
   // shaped like one of the open map's reference pictures: the height follows the width (as the server works it out), and the picture is the new map's trace picture
   const refs = useSyncExternalStore(store.subscribe, () => store.getState().refs);
@@ -720,7 +722,6 @@ function NewMapDialog({ onClose }: { onClose: () => void }) {
   const pic = refs.find((r) => r.name === cityPic && r.w && r.h);
   const [cityW, cityH] = !pic ? [cw, ch] : (() => { const h = Math.round((cw * pic.h!) / pic.w!); return h > 6000 ? [Math.round((6000 * pic.w!) / pic.h!), 6000] : [cw, h]; })();
   const [size, setSize] = useState(1024);
-  const u = useUnitsPref();
   const [widthKm, setWidthKm] = useState(1000 / MI_PER_KM);
   const [template, setTemplate] = useState("ocean");
   const [lakes, setLakes] = useState<"none" | "few" | "some" | "many">("few");

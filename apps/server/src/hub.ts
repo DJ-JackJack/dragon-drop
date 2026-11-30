@@ -1535,7 +1535,13 @@ export class Hub {
     const doc = op.session.doc;
     const r = await this.compute.drain(doc, x, y, { mode: o.mode, maxCutM: o.maxCutM });
     if (this.open !== op) throw new Error("Another map was opened meanwhile.");
-    if (r.done === "none" || !r.rect) throw new Error(o.mode === "outlet" ? "No way out of that hollow could be cut within the limit: try a bigger max_cut_m, or mode fill." : `There is no lake or closed hollow at (${Math.round(x)}, ${Math.round(y)}): check_hydrology lists the lakes, with a point in each.`);
+    if (r.done === "none" || !r.rect) {
+      // (the DM's words for the Rivers tool's Drain it and Check my map, the AI's for its tool: found trying 0.1.17, the DM was told to "try a bigger max_cut_m")
+      if (author === "user") throw new Error(o.mode === "outlet"
+        ? "No way out could be cut for that lake: the nearest ground its water could run away to is too far or too high. Fill it in instead, or lower its rim by hand with the Lower brush and try again."
+        : "There is no lake there: point at the water of a lake.");
+      throw new Error(o.mode === "outlet" ? "No way out of that hollow could be cut within the limit: try a bigger max_cut_m, or mode fill." : `There is no lake or closed hollow at (${Math.round(x)}, ${Math.round(y)}): check_hydrology lists the lakes, with a point in each.`);
+    }
     const { rect } = r, W = doc.height.w, data = new Float32Array(rect.w * rect.h);
     for (let yy = 0; yy < rect.h; yy++) data.set(r.heights.subarray((rect.y + yy) * W + rect.x, (rect.y + yy) * W + rect.x + rect.w), yy * rect.w);
     const label = `${r.done === "outlet" ? "Drain" : "Fill"} the lake ${what || `at (${Math.round(x)}, ${Math.round(y)})`}`;
@@ -2119,7 +2125,7 @@ export class Hub {
           const old = (await this.store.readCheckpoint(op.id, name))?.data;
           if (!old) throw new Error(`There is no checkpoint "${name}".`);
           if (old.length !== hf.data.length) throw new Error(`"${name}" was saved when the map was another size.`);
-          const r = heightsFromState(hf.data, old, hf.w, hf.h, area);
+          const r = heightsFromState(hf.data, old, hf.w, hf.h, area, doc.meta.seaLevel);
           if (!r) throw new Error(`Nothing to put back: the land there is as it was in "${name}".`);
           op.session.execute({ op: "patch_heights", rect: r.rect, data: r.data, label: `Put back the land of an area from "${name}"` }, "user");
           return;

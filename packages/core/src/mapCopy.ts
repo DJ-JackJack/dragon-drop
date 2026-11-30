@@ -15,12 +15,12 @@ export const COPYABLE = ["terrain", "climate", "regions", "places", "labels", "l
 export type Copyable = (typeof COPYABLE)[number];
 
 /** How much of a change is kept at each cell of a box: 1 inside the area (past its soft edge), 0 outside; everywhere when there is no area. */
-function areaWeight(area: Shape | undefined, W: number, H: number): { rect: Rect; w: (x: number, y: number) => number } | null {
-  if (!area) return { rect: { x: 0, y: 0, w: W, h: H }, w: () => 1 };
+function areaWeight(area: Shape | undefined, W: number, H: number): { rect: Rect; feather: number; w: (x: number, y: number) => number } | null {
+  if (!area) return { rect: { x: 0, y: 0, w: W, h: H }, feather: 0, w: () => 1 };
   const rect = clipRect(expandRect(shapeBounds(area, W, H), 1), W, H);
   if (!rect) return null;
   const feather = Math.max(2, Math.min(40, shapeSize(area, W, H) * 0.1));
-  return { rect, w: (x, y) => smoothstep(0, feather, signedDistance(area, x + 0.5, y + 0.5)) };
+  return { rect, feather, w: (x, y) => smoothstep(0, feather, signedDistance(area, x + 0.5, y + 0.5)) };
 }
 
 function bilinear(h: Float32Array, W: number, H: number, x: number, y: number): number {
@@ -51,19 +51,57 @@ export function copyHeightsFrom(src: MapDoc, dst: MapDoc, toSrc: Affine, area?: 
   return changed ? { rect, data: out, changed } : null;
 }
 
-/** New heights for an area from an older state of the same map (a checkpoint's heights, the same size): what was there, blended in. Null when nothing would change. */
-export function heightsFromState(cur: Float32Array, old: Float32Array, W: number, H: number, area?: Shape): { rect: Rect; data: Float32Array; changed: number } | null {
+/**
+ * New heights for an area from an older state of the same map (a checkpoint's heights, the same size): what was there, blended in. Null when nothing would change.
+ * Given the sea level, specks of land left at the area's edge are sunk as well (`sinkEdgeSpecks`).
+ */
+export function heightsFromState(cur: Float32Array, old: Float32Array, W: number, H: number, area?: Shape, sea?: number): { rect: Rect; data: Float32Array; changed: number } | null {
   if (old.length !== cur.length) throw new Error("That checkpoint is of another size of map.");
   const aw = areaWeight(area, W, H);
   if (!aw) return null;
-  const { rect } = aw, out = new Float32Array(rect.w * rect.h);
-  let changed = 0;
+  // (with the sea level, the box reaches past the area's edge by the soft edge's width, where the specks lie)
+  const rect = area && sea !== undefined ? clipRect(expandRect(aw.rect, Math.ceil(aw.feather) + 2), W, H) as Rect : aw.rect, out = new Float32Array(rect.w * rect.h);
   for (let y = 0; y < rect.h; y++) for (let x = 0; x < rect.w; x++) {
-    const i = (rect.y + y) * W + rect.x + x, w = aw.w(rect.x + x, rect.y + y), v = cur[i] + (old[i] - cur[i]) * w;
-    out[y * rect.w + x] = v;
-    if (Math.abs(v - cur[i]) > 0.01) changed++;
+    const X = rect.x + x, Y = rect.y + y, i = Y * W + X;
+    out[y * rect.w + x] = cur[i] + (old[i] - cur[i]) * aw.w(X, Y);
   }
+  if (area && sea !== undefined) sinkEdgeSpecks(out, rect, old, W, area, sea, aw.feather);
+  let changed = 0;
+  for (let y = 0; y < rect.h; y++) for (let x = 0; x < rect.w; x++) if (Math.abs(out[y * rect.w + x] - cur[(rect.y + y) * W + rect.x + x]) > 0.01) changed++;
   return changed ? { rect, data: out, changed } : null;
+}
+
+/** Islets no bigger than this many cells (or the soft edge's width squared, when that is more) count as specks. */
+const SPECK_CELLS = 24;
+
+/**
+ * Putting back an area from a checkpoint leaves specks of land along the area's edge (found trying 0.1.17: an island made with Land, put back from the checkpoint
+ * before it, left a dotted line of islets along the old edge, where the island had reached a little past the outline and the soft edge kept a sliver of it). An islet in
+ * `out` (the box `rect` of the map) that is small, touches the area, lies wholly in the box and stood where the checkpoint had sea everywhere is sunk to a shoal.
+ */
+function sinkEdgeSpecks(out: Float32Array, rect: Rect, old: Float32Array, W: number, area: Shape, sea: number, feather: number) {
+  const bw = rect.w, bh = rect.h, seen = new Uint8Array(bw * bh), stack: number[] = [], cells: number[] = [];
+  const most = Math.max(SPECK_CELLS, Math.round(feather * feather));
+  for (let s = 0; s < bw * bh; s++) {
+    if (seen[s] || out[s] < sea) continue;
+    seen[s] = 1; stack.push(s); cells.length = 0;
+    let edge = false, wasLand = false, near = false;
+    while (stack.length) {
+      const c = stack.pop()!, x = c % bw, y = (c - x) / bw;
+      cells.push(c);
+      if (x === 0 || y === 0 || x === bw - 1 || y === bh - 1) edge = true;
+      if (old[(rect.y + y) * W + rect.x + x] >= sea) wasLand = true;
+      if (!near && signedDistance(area, rect.x + x + 0.5, rect.y + y + 0.5) > -2) near = true;
+      for (const n of [x > 0 ? c - 1 : -1, x < bw - 1 ? c + 1 : -1, y > 0 ? c - bw : -1, y < bh - 1 ? c + bw : -1]) {
+        if (n >= 0 && !seen[n] && out[n] >= sea) { seen[n] = 1; stack.push(n); }
+      }
+    }
+    if (edge || wasLand || !near || cells.length > most) continue;
+    for (const c of cells) {
+      const x = c % bw, y = (c - x) / bw;
+      out[c] = Math.min(out[c], Math.max(old[(rect.y + y) * W + rect.x + x], sea - 8));
+    }
+  }
 }
 
 /**

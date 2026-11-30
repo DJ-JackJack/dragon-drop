@@ -13,7 +13,7 @@ export function ToolBar({ children, hint, tool }: { children?: ReactNode; hint?:
   return (
     <div className="toolbar" data-testid="toolbar">
       <div className="tb-row">{empty && tool ? <span className="tb-tool" data-testid="toolbar-tool"><ToolIcon id={tool.id} /> {tool.name}</span> : children}</div>
-      <p className={`tool-hint${hint ? "" : " empty"}`} data-testid={hint ? "tool-hint" : undefined}>{hint ? forAssistant(hint, ai) : ""}</p>
+      <p className={`tool-hint${hint ? "" : " empty"}`} data-testid={hint ? "tool-hint" : undefined} title={hint ? forAssistant(hint, ai) : undefined}>{hint ? forAssistant(hint, ai) : ""}</p>
     </div>
   );
 }

@@ -153,7 +153,22 @@ export interface AddLandmassParams {
   relief?: number;
   /** A ring of land this many px wide along the shape's outline instead of the whole shape (an atoll, a crater rim, a ring of islands round an inner sea). */
   ringPx?: number;
+  /**
+   * 0..1 how far the coast wanders from the shape's outline: its corners rounded off and bays and headlands of about a fifth to a half of its size cut in and pushed out,
+   * for land in an area the DM selected (the selection bar's Land: on a rectangle it came out a box with straight shores, found trying 0.1.17). 0, the default,
+   * keeps the coast close to the outline, as an outline drawn on purpose wants. Not for a ring.
+   */
+  wander?: number;
   seed: number;
+}
+
+/** How much an area's Land (the selection bar) and the AI's `coast_wander` default to: the coast wanders well off a selected rectangle's straight sides. */
+export const AREA_LAND_WANDER = 0.6;
+
+/** The smaller of a and b, rounded off over k (a polynomial smooth minimum), so a coast held to an outline meets it without a corner. */
+function softMin(a: number, b: number, k: number): number {
+  const h = clamp(0.5 + (0.5 * (b - a)) / k, 0, 1);
+  return b + (a - b) * h - k * h * (1 - h);
 }
 
 /** Raise new land (an island or peninsula) inside a shape (or a ring along its outline), with a ragged coast and a shallow shelf. */
@@ -166,20 +181,44 @@ export function addLandmass(doc: MapDoc, p: AddLandmassParams): Rect | null {
   const relief = clamp(p.relief ?? 0, 0, 1);
   const heightM = p.heightM ?? 250;
   const shelf = size * 0.35 + 6;
-  const rect = clipRect(expandRect(shapeBounds(p.shape, W, H), shelf + size * rough * 0.3 + 2 + ring / 2), W, H);
+  const wander = ring || p.shape.type === "all" ? 0 : clamp(p.wander ?? 0, 0, 1);
+  const rect = clipRect(expandRect(shapeBounds(p.shape, W, H), shelf + size * rough * 0.3 + 2 + ring / 2 + size * wander * 0.35), W, H);
   if (!rect) return null;
   const n = new Simplex2D(subSeed(p.seed, 11));
   const m = new Simplex2D(subSeed(p.seed, 12));
-  const hills = new Simplex2D(subSeed(p.seed, 13)), broad = new Simplex2D(subSeed(p.seed, 14)), girth = new Simplex2D(subSeed(p.seed, 15));
+  const hills = new Simplex2D(subSeed(p.seed, 13)), broad = new Simplex2D(subSeed(p.seed, 14)), girth = new Simplex2D(subSeed(p.seed, 15)), bays = new Simplex2D(subSeed(p.seed, 16));
   const big = Math.max(4, shapeSize(p.shape, W, H));
+  // a wandering coast: the outline's distance blurred (which rounds its corners off), pulled in and pushed about by broad noise (bays and headlands), and held inside the
+  // outline (land in an area stays in it: what spilled over was left behind as islets when the area was put back from a checkpoint)
+  let outline: Float32Array | null = null, wandered: Float32Array | null = null;
+  if (wander > 0) {
+    outline = new Float32Array(rect.w * rect.h);
+    for (let y = 0; y < rect.h; y++) for (let x = 0; x < rect.w; x++) outline[y * rect.w + x] = signedDistance(p.shape, rect.x + x, rect.y + y);
+    const base = wideBlur(outline, rect.w, rect.h, Math.max(1, Math.round(size * 0.4 * wander)));
+    const bend = new Simplex2D(subSeed(p.seed, 17)), A = size * 0.3 * wander, at = (fx: number, fy: number) => {
+      // (the rounded outline read a little to one side: its straight sides bend into broad curves)
+      const x0 = clamp(Math.floor(fx), 0, rect.w - 2), y0 = clamp(Math.floor(fy), 0, rect.h - 2), tx = clamp(fx - x0, 0, 1), ty = clamp(fy - y0, 0, 1), k0 = y0 * rect.w + x0;
+      return lerp(lerp(base[k0], base[k0 + 1], tx), lerp(base[k0 + rect.w], base[k0 + rect.w + 1], tx), ty);
+    };
+    wandered = new Float32Array(rect.w * rect.h);
+    for (let y = 0; y < rect.h; y++) {
+      for (let x = 0; x < rect.w; x++) {
+        const X = rect.x + x, Y = rect.y + y, s = Math.max(12, size * 0.9);
+        const b = at(x + A * bend.fbm(X, Y, s, 2), y + A * bend.fbm(X + 517, Y - 311, s, 2));
+        // bays and headlands at the coast, fading inland (so they cut in from the sea instead of opening lakes in the middle)
+        const fade = 1 - smoothstep(size * 0.15, size * 0.65, b);
+        wandered[y * rect.w + x] = b + size * wander * (0.6 * fade * bays.fbm(X, Y, Math.max(10, size * 0.45), 4) - 0.2);
+      }
+    }
+  }
   for (let y = rect.y; y < rect.y + rect.h; y++) {
     for (let x = rect.x; x < rect.x + rect.w; x++) {
-      const i = y * W + x;
+      const i = y * W + x, k = (y - rect.y) * rect.w + x - rect.x;
       const warp = n.fbm(x, y, Math.max(8, size * 0.45), 5) * size * 0.32 * rough;
-      const raw = signedDistance(p.shape, x, y);
+      const raw = wandered ? wandered[k] : signedDistance(p.shape, x, y);
       // a ring is wider in places and narrows to necks (or breaks into islands, when the coast is ragged) in others, never an even band
       const half = ring ? (ring / 2) * Math.max(0.1, 1 + (0.25 + 0.35 * rough) * girth.fbm(x, y, Math.max(8, big * 0.45), 2) * 1.5) : 0;
-      const sd = (ring ? half - Math.abs(raw) : raw) + warp;
+      const sd = outline ? softMin(raw + warp, outline[k] - 1, 3) : (ring ? half - Math.abs(raw) : raw) + warp;
       if (sd > 0) {
         const t = smoothstep(0, size * 0.5, sd);
         // the land's own rise and fall: broad uplands and lowlands, and hills on them (none when relief is 0, as before)

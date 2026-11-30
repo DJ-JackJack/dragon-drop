@@ -714,7 +714,8 @@ describe("reefs across the straits", () => {
     expect(added.added).toHaveLength(2);
     const lines = await lineList();
     expect(lines).toHaveLength(2);
-    expect(lines[0]).toMatchObject({ kind: "reef", name: "Razor reefs" });
+    expect(lines[0]).toMatchObject({ kind: "reef" });
+    expect(lines[0].name).toBeUndefined(); // (no name the DM didn't give: found trying 0.1.17, every reef was "Razor reefs")
     const all = await call("add_strait_reefs", { name: "Reefs" });
     expect(all.added).toHaveLength(5);
     expect(await lineList()).toHaveLength(7);

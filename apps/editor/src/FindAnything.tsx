@@ -8,36 +8,18 @@ import type { Features, MapMeta, ProjectInfo } from "@mapmaker/core";
 import { type FocusBox, focusBus } from "./focusBus.ts";
 import { battleGroups, cityGroups } from "./ObjectsList.tsx";
 import { forAssistant } from "./assistantName.ts";
+import { type FindKind, SECTIONS, type SectionTab, TOOL_CONTROLS } from "./findLists.ts";
 
-export type FindKind = "world" | "city" | "battle";
+export type { FindKind } from "./findLists.ts";
 interface ToolGroup { name: string; tools: { id: string; label: string; key: string; tip: string }[] }
 type Result =
   | { type: "tool"; id: string; label: string; what: string }
   | { type: "setting"; id: string; label: string; what: string }
-  | { type: "section"; id: string; label: string; what: string; tab?: "history" }
+  | { type: "section"; id: string; label: string; what: string; tab?: SectionTab }
   | { type: "thing"; id: string; label: string; what: string; box?: FocusBox }
   | { type: "map"; id: string; label: string; what: string };
 
 const TYPE_NAME: Record<Result["type"], string> = { tool: "tool", setting: "Settings", section: "Map panel", thing: "on the map", map: "map" };
-
-/** The Map panel's sections worth finding by name (by their test ids), per kind of map. */
-const SECTIONS: { kinds: FindKind[]; id: string; label: string; words: string; tab?: "history" }[] = [
-  { kinds: ["world", "city", "battle"], id: "player-screen-box", label: "Player screen", words: "tv table second screen players fog reveal" },
-  { kinds: ["battle"], id: "player-screen-open", label: "Player screen", words: "tv table second screen players fog reveal" },
-  { kinds: ["world", "city", "battle"], id: "checkpoints", label: "Checkpoints", words: "save restore backup" },
-  { kinds: ["world", "city", "battle"], id: "prep-pack", label: "Session prep pack", words: "export zip foundry print players room keys next session" },
-  { kinds: ["world", "city", "battle"], id: "check-map", label: "Check my map", words: "problems mistakes errors find faults lint" },
-  { kinds: ["world", "city", "battle"], id: "other-maps", label: "Other maps", words: "duplicate copy compare" },
-  { kinds: ["world", "city", "battle"], id: "map-units", label: "Measurements", words: "imperial metric miles feet km metres units" },
-  { kinds: ["world", "city", "battle"], id: "history", label: "History", words: "undo changes log earlier", tab: "history" },
-  { kinds: ["world"], id: "regional", label: "Regional maps", words: "detail map parent" },
-  { kinds: ["world"], id: "ground-legend", label: "Ground legend", words: "biomes kinds of ground forest desert" },
-  { kinds: ["world"], id: "grid-panel", label: "Grid", words: "hex square overlay coordinates" },
-  { kinds: ["world"], id: "extras-panel", label: "Title, scale bar and compass", words: "furniture frame map extras" },
-  { kinds: ["world"], id: "water-section", label: "Rivers and lakes", words: "named water carve valleys" },
-  { kinds: ["world"], id: "show-realms", label: "Realms", words: "kingdoms provinces political" },
-  { kinds: ["city"], id: "city-land", label: "Land and climate", words: "hills slope climate snow elevation" },
-];
 
 /** A world map's things, by kind. */
 function worldGroups(f: Features, meta: MapMeta): { title: string; rows: { id: string; name: string; what: string; box?: FocusBox }[] }[] {
@@ -62,7 +44,7 @@ export function FindAnything({ kind, meta, features, projects, toolGroups, setti
   kind: FindKind; meta: MapMeta | null; features: Features; projects: ProjectInfo[]; toolGroups: ToolGroup[];
   /** The Settings tabs (the Windows app only). */
   settings: readonly (readonly [string, string])[];
-  onTool: (id: string) => void; onThing: (id: string) => void; onMap: (id: string) => void; onSettings: (tab: string) => void; onSection: (testId: string, tab?: "history") => void; onClose: () => void;
+  onTool: (id: string) => void; onThing: (id: string) => void; onMap: (id: string) => void; onSettings: (tab: string) => void; onSection: (testId: string, tab?: SectionTab) => void; onClose: () => void;
 }) {
   const [q, setQ] = useState("");
   const [at, setAt] = useState(0);
@@ -71,6 +53,8 @@ export function FindAnything({ kind, meta, features, projects, toolGroups, setti
   const all = useMemo<Result[]>(() => {
     const out: Result[] = [];
     for (const g of toolGroups) for (const t of g.tools) out.push({ type: "tool", id: t.id, label: t.label, what: `${forAssistant(t.tip)}${t.key ? ` (${t.key})` : ""}` });
+    const toolIds = new Set(toolGroups.flatMap((g) => g.tools.map((t) => t.id)));
+    for (const c of TOOL_CONTROLS) if (c.kinds.includes(kind) && toolIds.has(c.tool)) out.push({ type: "tool", id: c.tool, label: c.label, what: c.words });
     for (const [id, label] of settings) out.push({ type: "setting", id, label, what: "a tab of Settings" });
     for (const s of SECTIONS) if (s.kinds.includes(kind)) out.push({ type: "section", id: s.id, label: s.label, what: s.words, ...(s.tab && { tab: s.tab }) });
     const groups = !meta ? [] : kind === "city" ? cityGroups(features) : kind === "battle" ? battleGroups(features) : worldGroups(features, meta);
@@ -114,7 +98,7 @@ export function FindAnything({ kind, meta, features, projects, toolGroups, setti
         />
         <ul className="find-results" role="listbox" data-testid="find-results">
           {results.map((r, i) => (
-            <li key={`${r.type}:${r.id}`} role="option" aria-selected={i === at} className={i === at ? "on" : ""} onMouseEnter={() => setAt(i)} onClick={() => go(r)} data-testid={`find-${r.type}-${r.id}`}>
+            <li key={`${r.type}:${r.id}:${r.label}`} role="option" aria-selected={i === at} className={i === at ? "on" : ""} onMouseEnter={() => setAt(i)} onClick={() => go(r)} data-testid={`find-${r.type}-${r.id}`}>
               <b>{r.label}</b> <span className="muted">{r.what.length > 90 ? `${r.what.slice(0, 88)}…` : r.what}</span>
               <span className="find-type">{TYPE_NAME[r.type]}</span>
             </li>

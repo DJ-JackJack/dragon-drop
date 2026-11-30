@@ -94,14 +94,17 @@ function hollows(h: Float32Array, W: number, H: number, sea: number, label: Int3
  * Give a hollow an outlet: the way out of it that needs the least cutting (searched from its lowest cell to lower ground outside it), cut down to just below the lowest cell,
  * with gently rising sides. Returns false when that would cut deeper or longer than MAX_CUT_*: the hollow is then left for filling.
  */
-function breach(h: Float32Array, W: number, H: number, sea: number, label: Int32Array, o: Hollow, limits = { cutM: MAX_CUT_M, cells: MAX_CUT_CELLS }): boolean {
+function breach(h: Float32Array, W: number, H: number, sea: number, label: Int32Array, o: Hollow, limits: { cutM: number; cells: number; free?: boolean } = { cutM: MAX_CUT_M, cells: MAX_CUT_CELLS }): boolean {
   const pitH = h[o.pit], cost = new Map<number, number>(), from = new Map<number, number>(), heap = new Heap();
+  // `free`: the outlet must reach water that runs on below the pit (the filled surface there is lower), not the bed of another closed lake. Without it an outlet could end in
+  // a lower lake that has no way out itself: the two then filled to its rim together, flooding the cut and much of the lake (Drain it, found trying 0.1.17)
+  const f = limits.free ? (o as Hollow & { f?: Float32Array }).f! : h;
   cost.set(o.pit, 0); heap.push(o.pit, 0);
   let end = -1, visited = 0;
   while (heap.size && visited < 250_000) {
     const c = heap.pop(), cc = cost.get(c)!;
     visited++;
-    if (c !== o.pit && label[c] !== o.id && (h[c] <= sea || h[c] < pitH - 0.5)) { end = c; break; }
+    if (c !== o.pit && label[c] !== o.id && (h[c] <= sea || f[c] < pitH - 0.5)) { end = c; break; }
     const cx = c % W, cy = (c / W) | 0;
     for (let d = 0; d < 8; d++) {
       const nx = cx + DX[d], ny = cy + DY[d];
@@ -200,10 +203,28 @@ export function drainLakeAt(h: Float32Array, W: number, H: number, sea: number, 
   }
   if (id < 0) return { done: "none", cells: 0, depthM: 0, cutM: 0, rect: null };
   const hol = all[id], before = h.slice(), mode = o.mode ?? "auto";
+  const limits = mode === "outlet" ? { cutM: o.maxCutM ?? 2000, cells: 600, free: true } : { cutM: o.maxCutM ?? MAX_CUT_M, cells: MAX_CUT_CELLS, free: true };
   let done: DrainLakeResult["done"] = "none";
   lastCut = 0;
-  if (mode !== "fill" && breach(h, W, H, sea, label, hol, mode === "outlet" ? { cutM: o.maxCutM ?? 2000, cells: 600 } : { cutM: o.maxCutM ?? MAX_CUT_M, cells: MAX_CUT_CELLS })) done = "outlet";
-  else if (mode !== "outlet") {
+  if (mode !== "fill" && breach(h, W, H, sea, label, hol, limits)) {
+    done = "outlet";
+    // a lake of several basins: the one with the lowest bed drains through the outlet, and a basin behind a sill can stay a lake; give each of those its own way out
+    // (or, on "auto", raise it into a shallow bowl), a few rounds, as one outlet can open the way for the next
+    let cut = lastCut;
+    const was = new Uint8Array(W * H);
+    for (const c of hol.cells) was[c] = 1;
+    for (let round = 0; round < 4; round++) {
+      const left = hollows(h, W, H, sea, label).filter((r) => r.depth > LAKE_DEPTH && r.cells.some((c) => was[c]));
+      if (!left.length) break;
+      for (const r of left) {
+        if (breach(h, W, H, sea, label, r, limits)) { cut = Math.max(cut, lastCut); continue; }
+        if (mode === "outlet") continue;
+        const f = (r as Hollow & { f?: Float32Array }).f!, k = Math.min(1, FILL_BOWL_M / Math.max(1e-6, r.depth));
+        for (const c of r.cells) h[c] = Math.max(h[c], f[c] - (f[c] - h[c]) * k);
+      }
+    }
+    lastCut = cut;
+  } else if (mode !== "outlet") {
     const f = (hol as Hollow & { f?: Float32Array }).f!, k = Math.min(1, FILL_BOWL_M / Math.max(1e-6, hol.depth));
     for (const c of hol.cells) h[c] = Math.max(h[c], f[c] - (f[c] - h[c]) * k);
     done = "filled";

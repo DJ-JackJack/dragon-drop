@@ -217,9 +217,9 @@ class Store {
 
   /** A short note at the bottom of the window (it goes by itself). */
   note(text: string, ms = 5000) { this.set({ pictureNote: { text, busy: false, at: Date.now(), ms } }); }
+  /** A map to open and a box on it to bring into view once it is open (Other maps' Open it there), in that map's own units, and what to select there (whereUi.ts). */
+  pendingFocus: { map: string; box: { x0: number; y0: number; x1: number; y1: number }; select?: Selection } | null = null;
   /** The trace picture's palette (the answer is `palette`). */
-  /** A map to open and a box on it to bring into view once it is open (Other maps' Open it there), in that map's own units. */
-  pendingFocus: { map: string; box: { x0: number; y0: number; x1: number; y1: number }; area?: { x: number; y: number; w: number; h: number } } | null = null;
   picturePalette(area?: [number, number][]) { this.set({ palette: { swatches: this.state.palette?.swatches ?? [], busy: true } }); this.send({ t: "picture_palette", ...(area && { area }) }); }
   /** Check my map (the answer is `map_checked`). */
   checkMap() {

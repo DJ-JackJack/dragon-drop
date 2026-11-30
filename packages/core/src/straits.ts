@@ -263,7 +263,7 @@ export function reefsAcrossStraits(r: StraitsResult, o: { newId: () => string; w
     const wob = (k: number) => ((((Math.imul(Math.round(ax * 31 + ay * 17 + k * 101), 2654435761) >>> 0) % 1000) / 1000) - 0.5) * 0.18 * len;
     const pts: [number, number][] = [[ax, ay], [ax + (bx - ax) / 3 + nx * wob(1), ay + (by - ay) / 3 + ny * wob(1)], [ax + (2 * (bx - ax)) / 3 + nx * wob(2), ay + (2 * (by - ay)) / 3 + ny * wob(2)], [bx, by]];
     return {
-      id: o.newId(), kind: "reef" as const, name: o.name ?? "Razor reefs", points: pts.map(([x, y]) => [Math.round(x * 10) / 10, Math.round(y * 10) / 10] as [number, number]),
+      id: o.newId(), kind: "reef" as const, ...(o.name && { name: o.name }), points: pts.map(([x, y]) => [Math.round(x * 10) / 10, Math.round(y * 10) / 10] as [number, number]),
       ...(o.notes && { notes: o.notes }),
     };
   });
@@ -275,7 +275,7 @@ export function reefsAlongCoasts(pieces: CoastPiece[], o: { newId: () => string;
   for (const p of pieces) {
     for (let at = 0; at < p.points.length - 1; at += 300) {
       const chunk = p.points.slice(at, at + 301);
-      if (chunk.length >= 2) lines.push({ id: o.newId(), kind: "reef", name: o.name ?? "Razor reefs", points: chunk, ...(o.notes && { notes: o.notes }) });
+      if (chunk.length >= 2) lines.push({ id: o.newId(), kind: "reef", ...(o.name && { name: o.name }), points: chunk, ...(o.notes && { notes: o.notes }) });
     }
   }
   return lines;

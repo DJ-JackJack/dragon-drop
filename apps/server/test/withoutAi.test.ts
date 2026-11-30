@@ -48,7 +48,9 @@ describe("the editor's own buttons for what only the AI could do", () => {
     await send(hub, { t: "drain_lake", x: lake!.x, y: lake!.y });
     expect(newest(hub)).toMatchObject({ author: "user" });
     expect(newest(hub).label).toMatch(/^(Drain|Fill) the lake/);
-    expect(await refused(hub, { t: "drain_lake", x: 3, y: 3 })).toMatch(/no lake/); // (open sea)
+    const sea = await refused(hub, { t: "drain_lake", x: 3, y: 3 }); // (open sea)
+    expect(sea).toMatch(/no lake/);
+    expect(sea).not.toMatch(/check_hydrology|max_cut_m|mode fill/); // (the DM's words, not the AI's tools': found trying 0.1.17)
 
     // a mistake, put back from a checkpoint in one area only
     await send(hub, { t: "checkpoint_save", name: "Before" });

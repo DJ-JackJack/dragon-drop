@@ -1651,7 +1651,8 @@ export function CityView({ meta, features, ui, onUi, labelScale = 1, children }:
   const cursor = reading ? "crosshair" : traceMode === "move" && features.trace ? "move" : traceMode && features.trace ? "crosshair"
     : spaceDown || tool === "pan" ? (drag.current?.mode === "pan" ? "grabbing" : "grab") : tool === "select" ? "default" : tool === "ground" || (tool === "hills" && isLandBrush(ui.landMode)) ? "none" : "crosshair";
   const spec = meta?.city;
-  const counts = `${(features.buildings ?? []).length.toLocaleString()} buildings · ${(features.streets ?? []).length.toLocaleString()} streets`;
+  const many = (n: number, one: string) => `${n.toLocaleString()} ${one}${n === 1 ? "" : "s"}`;
+  const counts = `${many((features.buildings ?? []).length, "building")} · ${many((features.streets ?? []).length, "street")}`;
   return (
     <div className="mapview-col">
     <div className="mapview" ref={wrapRef}>

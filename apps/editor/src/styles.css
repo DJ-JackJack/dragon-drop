@@ -607,6 +607,15 @@ label.check.eye:has(input:not(:checked)) { color: var(--muted); }
 .toolbar .muted { margin: 0; }
 .toolbar .tool-hint { margin: 0; padding: 3px 8px; font-size: 12px; min-height: 22px; }
 .toolbar .tool-hint.empty { visibility: hidden; }
+/* one height whatever the tool (found trying 0.1.17: taller buttons, the place kind's picture or a hint on two lines made the bar 1 to 20 px taller, and the map moved and
+   refitted on changing tools): the controls are held to the row's height and the hint to one line (all of it on hover, and in the ? sheet). Only a window too narrow for a
+   tool's settings still wraps them onto a second row. */
+.toolbar { min-height: 72px; box-sizing: border-box; }
+.tb-row { min-height: 32px; }
+.toolbar .tb-row button, .toolbar .tb-row select { padding-top: 3px; padding-bottom: 3px; max-height: 32px; }
+.toolbar .pop-btn { height: 30px; }
+.toolbar .pop-btn canvas, .toolbar .pop-btn svg, .toolbar .pop-btn img { max-height: 22px; width: auto; }
+.toolbar .tool-hint { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* a tool with no settings is named in their place, so the bar isn't an empty strip */
 .toolbar .tb-tool { display: inline-flex; align-items: center; gap: 7px; color: var(--muted); font-size: 12.5px; letter-spacing: 0.04em; text-transform: uppercase; }
 .toolbar .tb-tool .ticon { width: 16px; height: 16px; }

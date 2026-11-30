@@ -1,6 +1,6 @@
 /** The city map's tool bar (the options of the chosen tool), the inspector for what is selected, and the city's own settings (its land and climate) for the Map panel. */
 import { GenerateBox } from "./GenerateBox.tsx";
-import { useState, useSyncExternalStore } from "react";
+import { type ReactNode, useState, useSyncExternalStore } from "react";
 import {
   BUILDING_KINDS, CITY_CLIMATES, CITY_LABEL_KINDS, MATERIALS, ROOF_BASE, ROOF_STYLES, ROOF_STYLE_NAMES, STREET_KINDS, TREE_SPECIES, WALL_KINDS, cityClimate, climatePreset, polygonArea, pointsBounds, type BuildingKind,
   type CityClimate, type CityLabelKind, type CityWallKind, type Features, type MapBuilding, type MapCityWall, type MapDistrict, type MapLabel, cityLabelKind, districtColour, pointInPolygon, polygonCentroid, type MapLandform, type MapMeta, type MapStreet, type MapTrees, type RoofStyle, type StreetKind, type TreeGroup, type TreeSpecies,
@@ -391,8 +391,9 @@ export function CityInspector({ features, ui, onUi }: { features: Features; ui: 
   const fillButton = buildings.length > 0 && (
     <div className="row"><button onClick={() => onUi({ tool: "cityfill", fillExamples: buildings.map((b) => b.id) })} title="Fill an area with buildings like these: their sizes, turns, spacing and roofs" data-testid="city-fill-like">Fill an area like {buildings.length === 1 ? "this" : "these"}…</button></div>
   );
-  if (buildings.length === 1 && !streets.length) return <><BuildingEditor b={buildings[0]} roofSource={ui.roofSource} onClear={clear} onRemove={remove} />{fillButton}</>;
-  if (streets.length === 1 && !buildings.length) return <><StreetEditor s={streets[0]} onClear={clear} onRemove={remove} /><LineWithHouses streets={streets} /></>;
+  // (what is added to one thing's panel goes inside it, above its Delete: outside, it sat past the panel's margins, found trying 0.1.17)
+  if (buildings.length === 1 && !streets.length) return <BuildingEditor b={buildings[0]} roofSource={ui.roofSource} onClear={clear} onRemove={remove}>{fillButton}</BuildingEditor>;
+  if (streets.length === 1 && !buildings.length) return <StreetEditor s={streets[0]} onClear={clear} onRemove={remove}><LineWithHouses streets={streets} /></StreetEditor>;
   return (
     <section data-testid="city-inspector">
       <h3>{total} selected</h3>
@@ -429,7 +430,7 @@ export function CityInspector({ features, ui, onUi }: { features: Features; ui: 
   );
 }
 
-function BuildingEditor({ b, roofSource, onClear, onRemove }: { b: MapBuilding; roofSource: CityUi["roofSource"]; onClear: () => void; onRemove: () => void }) {
+function BuildingEditor({ b, roofSource, onClear, onRemove, children }: { b: MapBuilding; roofSource: CityUi["roofSource"]; onClear: () => void; onRemove: () => void; children?: ReactNode }) {
   const set = (patch: Partial<MapBuilding>, label: string) => sendCityFeatures({ upsertBuildings: [{ ...b, ...patch }] }, label);
   const roofs = useSyncExternalStore(roofAssetsStore.subscribe, roofAssetsStore.get);
   const look = b.roof ?? "slate";
@@ -487,12 +488,13 @@ function BuildingEditor({ b, roofSource, onClear, onRemove }: { b: MapBuilding; 
           </span>
         </label>
       )}
+      {children}
       <div className="row"><button onClick={onRemove} className="danger" data-testid="city-delete">Delete</button><button onClick={onClear}>Clear</button></div>
     </section>
   );
 }
 
-function StreetEditor({ s, onClear, onRemove }: { s: MapStreet; onClear: () => void; onRemove: () => void }) {
+function StreetEditor({ s, onClear, onRemove, children }: { s: MapStreet; onClear: () => void; onRemove: () => void; children?: ReactNode }) {
   const set = (patch: Partial<MapStreet>, label: string) => sendCityFeatures({ upsertStreets: [{ ...s, ...patch }] }, label);
   let len = 0;
   for (let i = 1; i < s.points.length; i++) len += Math.hypot(s.points[i][0] - s.points[i - 1][0], s.points[i][1] - s.points[i - 1][1]);
@@ -510,7 +512,7 @@ function StreetEditor({ s, onClear, onRemove }: { s: MapStreet; onClear: () => v
           {STREET_KINDS.map((k) => <option key={k.id} value={k.id}>{k.name}</option>)}
         </select>
       </label>
-      <label className="slider"><span>Width <b>{s.width}</b> m</span>
+      <label className="slider"><span>Width <b data-testid="city-street-width-shown">{fmtLen(s.width, unitsNow())}</b></span>
         <input type="range" min={1} max={30} step={0.5} value={Math.min(30, s.width)} onChange={(e) => set({ width: Number(e.target.value) }, "Street width")} data-testid="city-street-width" />
       </label>
       <label className="field">Over water
@@ -518,6 +520,7 @@ function StreetEditor({ s, onClear, onRemove }: { s: MapStreet; onClear: () => v
           {BRIDGE_CHOICES.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
         </select>
       </label>
+      {children}
       <div className="row"><button onClick={onRemove} className="danger" data-testid="city-delete">Delete</button><button onClick={onClear}>Clear</button></div>
     </section>
   );

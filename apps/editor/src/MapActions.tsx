@@ -7,7 +7,7 @@
 import { useState, useSyncExternalStore } from "react";
 import {
   type Copyable, type MapDoc, type MapMeta, type MapStreet, type ProjectInfo, type SelectableShape, type StreetCharacterId,
-  cleanBuilding, findOuterCoasts, findStraits, fromM, gazetteerTable, lenUnit, newFeatureId, planFrontage, reefsAcrossStraits, reefsAlongCoasts, selectionShape, toM,
+  AREA_LAND_WANDER, cleanBuilding, findOuterCoasts, findStraits, fromM, gazetteerTable, lenUnit, newFeatureId, planFrontage, reefsAcrossStraits, reefsAlongCoasts, selectionShape, toM,
 } from "@mapmaker/core";
 import { downloadBlob } from "./exportMap.ts";
 import { confirmBox } from "./dialogs.tsx";
@@ -16,6 +16,7 @@ import { roofChoiceFor } from "./roofAssetsClient.ts";
 import { sendCityFeatures } from "./cityUi.ts";
 import { store } from "./store.ts";
 import { useMapUnits } from "./units.tsx";
+import { whereFocus, whereSize } from "./whereUi.ts";
 
 const seed = () => Math.floor(Math.random() * 2 ** 31);
 
@@ -25,8 +26,9 @@ export function SeaLevelBox() {
   const u = useMapUnits();
   if (!meta) return null;
   const set = (v: number) => {
-    const m = Math.round(toM(v, u));
-    if (Number.isFinite(m) && m !== Math.round(meta.seaLevel)) store.send({ t: "cmd", cmd: { op: "set_sea_level", levelM: m }, label: `Sea level: ${Math.round(v).toLocaleString()} ${lenUnit(u)}` });
+    // (to the centimetre, not the whole metre: 300 ft kept as 91 m read back as 299 ft, found trying 0.1.17)
+    const m = Math.round(toM(v, u) * 100) / 100;
+    if (Number.isFinite(m) && Math.abs(m - meta.seaLevel) >= 0.005) store.send({ t: "cmd", cmd: { op: "set_sea_level", levelM: m }, label: `Sea level: ${Math.round(v).toLocaleString()} ${lenUnit(u)}` });
   };
   return (
     <label className="field" title="Raise the sea to flood the lowlands, lower it to bare the shallows: every coast moves at once (one undo step). Press Enter to set it.">Sea level
@@ -62,7 +64,7 @@ const areaMake = {
 /** A world map's Make it buttons for a selected area (or a selected climate region): land, hilly land, sea, weathering. The selection stays, so one can follow another. */
 export function worldAreaActions(shape: SelectableShape): LineAction[] {
   const land = (relief: number, label: string) => store.send({
-    t: "cmd", label, cmd: { op: "add_landmass", params: { shape, heightM: areaMake.get().heightM, coastRoughness: 0.5, ...(relief && { relief }), seed: seed() } },
+    t: "cmd", label, cmd: { op: "add_landmass", params: { shape, heightM: areaMake.get().heightM, coastRoughness: 0.5, wander: AREA_LAND_WANDER, ...(relief && { relief }), seed: seed() } },
   });
   return [
     { id: "land", label: "Land", keep: true, title: "New land inside the area: a natural ragged coast, a shallow shelf round it, gently domed (one undo step)", run: () => land(0, "Land in the selected area") },
@@ -261,13 +263,14 @@ export function SideBySide({ meta, picture, name, onClose }: { meta: MapMeta; pi
 /** Other maps: where this map lies on a map it is linked to (the AI's where_on_map), and opening that map there. */
 export function WhereItLies({ meta, projects }: { meta: MapMeta; projects: ProjectInfo[] }) {
   const where = useSyncExternalStore(store.subscribe, () => store.getState().where);
+  const u = useMapUnits(); // (before the return below: a hook after it crashed the editor when a map with a link opened in place of one without)
   const links = [meta.parent, meta.origin, meta.copiedFrom].flatMap((l) => (l && projects.some((p) => p.id === l.id) ? [{ id: l.id, name: l.name }] : []));
   const seen = new Set<string>(), linked = links.filter((l) => !seen.has(l.id) && seen.add(l.id));
   if (!linked.length) return null;
   const r1 = (n: number) => (Math.abs(n) >= 100 ? Math.round(n) : Math.round(n * 10) / 10).toLocaleString();
   const open = (w: NonNullable<typeof where>) => {
-    const pad = Math.max(w.rect.w, w.rect.h) * 0.5 + 1;
-    store.pendingFocus = { map: w.map, box: { x0: w.rect.x - pad, y0: w.rect.y - pad, x1: w.rect.x + w.rect.w + pad, y1: w.rect.y + w.rect.h + pad }, ...(w.units === "map px" && { area: w.rect }) };
+    const f = whereFocus(w.rect, w.middle, w.units);
+    store.pendingFocus = { map: w.map, box: f.box, ...(f.select && { select: f.select }) };
     store.send({ t: "open_project", id: w.map });
   };
   return (
@@ -279,7 +282,7 @@ export function WhereItLies({ meta, projects }: { meta: MapMeta; projects: Proje
             <button onClick={() => store.send({ t: "where_on_map", map: l.id })} title={`Where ${meta.name} lies on ${l.name}`} data-testid="where-ask">Where it lies on {l.name}</button>
             {w && (
               <p className="muted" data-testid="where-answer">
-                Its middle is at {r1(w.middle.x)}, {r1(w.middle.y)} ({w.units}) on {w.name}, covering {r1(w.rect.w)} × {r1(w.rect.h)}{w.inside ? "" : ", partly off that map"}.{" "}
+                Its middle is at {r1(w.middle.x)}, {r1(w.middle.y)} ({w.units}) on {w.name}; it covers {whereSize(meta, w.rect, w.units, u)}{w.inside ? "" : ", partly off that map"}.{" "}
                 <button className="link" onClick={() => open(w)} data-testid="where-open">Open {w.name} there</button>
               </p>
             )}

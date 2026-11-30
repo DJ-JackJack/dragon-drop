@@ -1678,6 +1678,10 @@ try {
     await page.getByTestId("new-kind-city").click();
     await page.getByTestId("new-name").fill("E2E City");
     await page.getByTestId("new-city-land").selectOption("flat"); // (the steps below shape the land by hand)
+    // in imperial a new settlement starts at round figures in feet (it was 1,969 x 1,312 ft); the steps below want 600 x 400 m, typed in feet
+    if ((await page.getByTestId("new-cw").inputValue()) !== "2000" || (await page.getByTestId("new-ch").inputValue()) !== "1300") fail("a new settlement should start at 2,000 x 1,300 ft in imperial");
+    await page.getByTestId("new-cw").fill("1969");
+    await page.getByTestId("new-ch").fill("1312");
     await page.getByTestId("new-create").click();
     await page.getByTestId("city-canvas").waitFor({ timeout: 20000 });
     // Imperial or metric: in Settings' imperial the settlement's size is in feet; it chooses metric for itself (one undo step), and the rest of this part reads metres
@@ -1692,7 +1696,7 @@ try {
     // a click with the Building tool places a house; a drag sizes one
     await page.getByTestId("ctool-building").click();
     await page.mouse.click(cx(100), cy(100));
-    await status(/1 buildings/);
+    await status(/\b1 building\b/);
     await page.mouse.move(cx(200), cy(100));
     await page.mouse.down();
     await page.mouse.move(cx(240), cy(130), { steps: 5 });
@@ -1703,7 +1707,7 @@ try {
     await page.mouse.click(cx(50), cy(200));
     await page.mouse.click(cx(250), cy(220));
     await page.mouse.dblclick(cx(450), cy(200));
-    await status(/1 streets/);
+    await status(/\b1 street\b/);
     // select the first house, turn it, move it, delete it; each is one undo step
     await page.keyboard.press("v");
     await page.mouse.click(cx(100), cy(100));
@@ -1717,7 +1721,7 @@ try {
     await page.mouse.up();
     await page.getByTestId("history").getByText(/^Move$/).first().waitFor({ timeout: 5000 });
     await page.keyboard.press("Delete");
-    await status(/1 buildings/);
+    await status(/\b1 building\b/);
     await page.keyboard.press("Control+z");
     await status(/2 buildings/);
     // its roof picture, chosen by sight (this pack has no roof textures, so from any picture of the pack: a floor texture)

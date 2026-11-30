@@ -14,7 +14,7 @@ import {
   type LakeShape, type NamedWater, type RiverNet, type LinkedMap, COPYABLE, heightsFromState, mapTransform,
   MAX_SMOOTH_REACH_PX, TRAVEL_MODES, type TravelModeId, battleRoute, battleSpec, cityRoute, describeRoute, surveyRoute, travelEstimates,
   cleanNameSize, type Units, DEFAULT_UNITS, unitsFor, fmtTable, fmtLenBoth, tidy,
-  LINE_SHAPE_KINDS, LINE_SHAPE_MAX_PX, MAX_LINE_POINTS, lineSideDirection, resolveLineShape, reefsAcrossStraits, reefsAlongCoasts, copyFromMap, gazetteerTable,
+  AREA_LAND_WANDER, LINE_SHAPE_KINDS, LINE_SHAPE_MAX_PX, MAX_LINE_POINTS, lineSideDirection, resolveLineShape, reefsAcrossStraits, reefsAlongCoasts, copyFromMap, gazetteerTable,
 } from "@mapmaker/core";
 import { ASSET_TOOLS, ASSET_BATTLE_TOOL_NAMES } from "./assetTools.ts";
 import { BATTLE_TOOLS, battleSummary } from "./battleTools.ts";
@@ -733,18 +733,20 @@ export const TOOLS = [
     description:
       "Raise new land (island, peninsula, land bridge) inside a shape, with a natural ragged coast and a shallow shelf around it. " +
       "relief gives the land its own rise and fall (rolling uplands, hills and dales) instead of a gently domed plain: use 0.4 to 0.7 for land with character before any mountains. " +
-      "ring_px makes a ring of land that wide along the shape's outline instead (an atoll, a crater rim, a ring of islands round an inner sea).",
+      "ring_px makes a ring of land that wide along the shape's outline instead (an atoll, a crater rim, a ring of islands round an inner sea). " +
+      `coast_wander lets the coast wander off the outline (corners rounded, bays and headlands): for land in a rough area such as a selected rectangle (the editor's Land button uses ${AREA_LAND_WANDER}); leave it 0 for an outline traced on purpose.`,
     schema: z.object({
       shape: Shape,
       height_m: z.number().min(5).max(3000).optional().describe("Typical inland elevation above sea level (default 250)"),
       coast_roughness: z.number().min(0).max(1).optional().describe("0 smooth .. 1 very ragged (default 0.5)"),
+      coast_wander: z.number().min(0).max(1).optional().describe("0 the coast keeps close to the outline (default) .. 1 it wanders far off it"),
       relief: z.number().min(0).max(1).optional().describe("0 a gently domed plain (default) .. 1 strongly hilly (up to about twice height_m in places)"),
       ring_px: z.number().positive().max(400).optional().describe("A ring of land this wide (map px) along the shape's outline, instead of the whole shape"),
       seed: seedSchema,
     }),
     async run(ctx, i) {
       const r = ctx.execute({ op: "add_landmass", params: {
-        shape: normShape(i.shape), heightM: i.height_m, coastRoughness: i.coast_roughness, relief: i.relief, ringPx: i.ring_px, seed: i.seed ?? randSeed(),
+        shape: normShape(i.shape), heightM: i.height_m, coastRoughness: i.coast_roughness, relief: i.relief, ringPx: i.ring_px, wander: i.coast_wander, seed: i.seed ?? randSeed(),
       } });
       return json({ change: r.seq, done: r.label });
     },
@@ -955,7 +957,7 @@ export const TOOLS = [
       const old = await ctx.checkpointHeights(i.checkpoint);
       if (!old) return fail(`No checkpoint named "${i.checkpoint}". list_checkpoints lists them.`);
       const doc = ctx.session().doc, hf = doc.height;
-      const r = heightsFromState(hf.data, old, hf.w, hf.h, i.area.type === "all" ? undefined : normShape(i.area));
+      const r = heightsFromState(hf.data, old, hf.w, hf.h, i.area.type === "all" ? undefined : normShape(i.area), doc.meta.seaLevel);
       if (!r) return text("Nothing to put back: the land there is already as it was in that checkpoint.");
       const res = ctx.execute({ op: "patch_heights", rect: r.rect, data: r.data, label: `Put back the land of an area from "${i.checkpoint}"` });
       return json({ change: res.seq, cells_changed: r.changed, area: r.rect, note: "render_preview to look; check_hydrology if the water may have changed." });
@@ -1736,7 +1738,7 @@ export const TOOLS = [
       "which = strait indices from find_straits (default all). The reefs are ordinary lines: move, rename or delete them with update_line / remove_line, or undo the whole step.",
     schema: z.object({
       which: z.array(z.number().int().min(0)).max(64).optional(),
-      name: z.string().max(80).optional().describe("Default \"Razor reefs\""),
+      name: z.string().max(80).optional().describe("Only a name the DM gave (default none: a reef needs no name)"),
       notes: z.string().max(1000).optional(),
       centre: XY.optional(),
       ring_fraction: z.number().min(0.2).max(0.95).optional(),
@@ -1767,7 +1769,7 @@ export const TOOLS = [
       ])).max(20).optional(),
       offset_px: z.number().min(0).max(20).optional().describe("How far out to sea the reef line sits, map px (default 2)"),
       min_length_px: z.number().min(2).max(500).optional().describe("Skip stretches shorter than this (default 14)"),
-      name: z.string().max(80).optional().describe("Default \"Razor reefs\""),
+      name: z.string().max(80).optional().describe("Only a name the DM gave (default none: a reef needs no name)"),
       notes: z.string().max(1000).optional(),
       dry_run: z.boolean().optional(),
       centre: XY.optional(),
