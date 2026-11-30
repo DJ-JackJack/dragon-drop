@@ -131,6 +131,45 @@ per-pixel loop and the grounds' textures; the blur's margin (3 sigma, 87 px on a
 10. **Optional: the sculpt dab drawn by the editor at once** (the same core `sculpt` on its own heights) before the server's patch arrives. On one PC the
     round trip is short, so this matters only on slow PCs; it comes last.
 
+## Rivers near an edit: the choices (2026-11-29, to decide with the person)
+
+After a sculpt stroke the brush and the picture keep up, but the climate and the rivers are worked out again for the whole map: 2.4 s on a 2048 map
+(less on smaller maps, roughly in proportion to their area), so the rivers move about 3 s after letting go.
+
+**What one stroke can change, and how far:**
+
+- The temperature in the stroke's box (it follows the height), and a few pixels round it through the blurs.
+- The rain shadow downwind of the box, as far as the shadow reaches (90 px on a 1024 map, twice that on a 2048), in a band as wide as the box.
+- The distances to the sea and to land, only if the coast moved.
+- Where water pools (the flood surface), only for ground whose way to the sea passes through the box: the lake behind a raised dam, or a hollow
+  drained by a cut.
+- The flow: downstream from the box to the sea or the map's edge, and upstream wherever the way out changed.
+- The river threshold is a share of the whole map's runoff, so a stroke that changes the rain moves it a hair everywhere: a river right at the
+  threshold could appear or vanish far away. Checking every cell against it is quick; tracing every river again is not.
+
+**Found while looking:** where water pools doesn't depend on the order the queue takes equal cells in (each cell's level is its lowest way out, a
+unique answer), so part of the map can be reworked exactly. That makes A and B below possible without a river moving a cell.
+
+**The choices:**
+
+- **A. Reuse what a stroke can't reach** (exact, small). Keep the distance fields when the coast didn't move. Work out temperature, moisture and the
+  rain shadow only in a box round the stroke (plus the shadow's reach downwind) and paste them into the last result. Saves about a third of the 2.4 s
+  (distances 15%, rain shadow 13%, part of the blurs); where water pools and the flow (35%) are still whole-map.
+- **B. A, plus water reworked only where the stroke reaches** (exact, the big piece). The compute thread keeps the last flood surface and flow, and
+  which cell flooded which. A raised stroke reopens only the cells that depended on it and floods them again from their edge. A lowered one spreads
+  its lower levels outward until nothing improves. The flow is added up again only in the basins the stroke drains into (before and after). Lakes
+  and rivers are traced again only where their cells changed; every cell is still checked against the threshold. A test makes random strokes and
+  compares with the whole-map answer, byte for byte. Expected: a small stroke inland in a fraction of a second (to measure). A stroke near the mouth
+  of a big river reworks its whole basin, so it wins less there. Anything wider (sea level, climate settings, regions, the coast moved, generating
+  or copying land) does the whole map as now.
+- **C. A quick look first, the exact answer after** (approximate, medium). Right after the stroke, rivers are worked out in a box round it with the
+  old climate. The whole-map answer replaces them about 3 s later, as now. It feels quicker, but a river can jump when the exact answer comes.
+- **D. Leave it.** Only the rivers and the climate wait, and only on big maps.
+
+**Recommended:** A first (small, exact, easy to measure), then B if a 2048 map still waits too long. Not C: a river that jumps after you let go
+looks like a bug, and the pictures have stayed byte for byte the same through every speed-up so far. Measured with `pnpm bench:brush` (from letting
+go to the rivers' patch), the byte-for-byte test, and the person's hand test on a big map.
+
 ## How we'll know it worked
 
 - `pnpm bench:brush` before and after each step; the numbers go into this page.
