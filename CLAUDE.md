@@ -21,6 +21,11 @@ A map editor that a human and Claude work in together (formerly "AI Mapmaker"; t
 
 ## If this session is for developing the app
 
+- **Standing rule: every feature works with no AI present** (the person, 2026-11-30: "where possible, every feature should be available with no ai present. The core of this idea is a mapmaker that can work alongside ai, not one that relies on it for a significant portion of its features"). Dragon Drop is a map editor that works alongside an AI, never one that needs it:
+  - anything that makes, changes or measures something on a map has a control in the editor, in the tool or panel it belongs with (a new button only when nothing fits), following the controls and look already there (`docs/CONTROLS.md`);
+  - a new AI tool ships with its control in the same change, and the two share one piece of core code, so they give the same result (the AI's tool is a way to reach the feature, not the feature);
+  - only what needs words stays with the AI: a request in the DM's own terms, planning many steps from a description, explaining why, and proposing names (always the DM's to accept);
+  - `docs/WITHOUT-AI.md` lists what is still the AI's alone and why; keep it true, and when you find something only the AI can do, give it a control or add it there.
 - pnpm monorepo, TypeScript, Node 22+. No build step for the server (run through `tsx`); the editor builds with Vite.
   - `packages/core`: heightmap document (battlemaps reuse it: `battle.ts` holds floors as material ids, procedural floor textures, wall/light helpers and the Universal VTT / Foundry exporters), terrain ops, features (places, labels), `MapSession` (all edits go through `execute()` for shared undo and authorship), hydrology and erosion, climate (`computeDerived`), renderers (`renderInto` relief, `renderPainted` Painted Relief with tile redraws), WS protocol. Pure TS, browser- and Node-safe.
   - `packages/tools`: every Claude tool, defined once with zod. Used by both the chat agent and MCP. `MAPMAKER_INSTRUCTIONS` is the shared system prompt.

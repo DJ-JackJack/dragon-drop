@@ -1,8 +1,10 @@
 # Dragon Drop without an AI
 
+**The standing rule** (the person, 2026-11-30): "where possible, every feature should be available with no ai present. The core of this idea is a mapmaker that can work alongside ai, not one that relies on it for a significant portion of its features." So everything that makes, changes or measures something on a map has a control in the editor, in the tool or panel it belongs with; a new AI tool ships with its control, sharing the same core code; and only what needs words stays with the AI. This page keeps the list of what is still the AI's alone.
+
 The person, 2026-11-29: "let's start considering what tools that currently rely on AI could be made to function whether an AI is connected or not."
 
-**Done 2026-11-30**: the ten the person chose (marked ✓ below) now have buttons; the brief, the gazetteer, the sketch check and the where-it-lies link are left for later.
+**Done 2026-11-30**: the ten the person chose (marked ✓ below) now have buttons. Still the AI's alone, and still to give controls under the standing rule: the brief, the gazetteer, the sketch check and the where-it-lies link.
 
 Most of Dragon Drop already works with no assistant connected: every brush, the place, label, road, river, region, realm and ground tools, battlemaps, settlements, the picture readers, the generators, Follow this line, Check my map, the ruler, the player screen and the exports. But some things can only be done by asking the AI, because they exist only as one of its tools. This page lists them (checked against the editor's code, 2026-11-30) and what each would look like as a button, with a suggested order.
 
