@@ -1,0 +1,41 @@
+# Dragon Drop without an AI
+
+The person, 2026-11-29: "let's start considering what tools that currently rely on AI could be made to function whether an AI is connected or not."
+
+Most of Dragon Drop already works with no assistant connected: every brush, the place, label, road, river, region, realm and ground tools, battlemaps, settlements, the picture readers, the generators, Follow this line, Check my map, the ruler, the player screen and the exports. But some things can only be done by asking the AI, because they exist only as one of its tools. This page lists them (checked against the editor's code, 2026-11-30) and what each would look like as a button, with a suggested order.
+
+The rule of thumb: **anything that changes the map should have a button**. The AI stays for what needs words: a request in the DM's own terms, planning a whole town or dungeon from a description, explaining why a river goes where it does, and proposing names (which are always the DM's to accept).
+
+## Only the AI can do these today
+
+| What | The AI's tool | Without an AI, it could be | Where | Size |
+|---|---|---|---|---|
+| **Move the sea level** (raise or lower every coast at once) | `set_sea_level` | A sea level box (metres or feet), one undo step, with how much land it adds or floods | World map's Map panel | small |
+| **Weather the land** (erosion: valleys cut by water, ridges sharpened) | `erode` (with an area, keeping peaks) | **Weather it** for the selected area (soft edge), with strength and "keep peaks above"; or an Erode brush | Selection bar's Make it for an area; the sculpt tools | small |
+| **Land from a shape** (an island or a peninsula with a natural coast, hills inside) | `add_landmass` | **Land** and **Hills** in a Make it row for a selected area (rectangle, circle, freehand, polygon), like the line's | Selection bar | small |
+| **Drain a lake** you don't want (give it a way out, or fill it in) | `drain_lake` | A fix in Check my map's "lake with no way out", and **Drain it** when a lake is selected with the Rivers tool | Check my map; Rivers tool | small |
+| **Houses along a street**, facing it, in a character (dense, town, village, farm) | `line_streets` | **Line it with houses** for a selected street, with the character and which side | Settlement: the street's panel | small |
+| **A street that follows the land** (round hills, square across water) | `route_street` | The Street tool's **Follow the land** switch: the street is routed between the clicked points, as world-map roads already are | Settlement: Street tool | small |
+| **Restore one area from a checkpoint** (undo a bad experiment in one place only) | `restore_area` | **Restore this area from…** a checkpoint, for the selected area | History panel, with a selection | medium |
+| **The brief**: the facts the DM established, the measured facts and open questions | `get_brief`, `update_brief` | A **Notes** panel showing the brief, editable, saved as it is now (`brief.md`) | Map panel tab | medium |
+| **Copy land or places from another map** (rebuilding a map on its own outline) | `copy_from_map` | **Copy from this map…** with what to copy (land, places and labels, regions, climate settings) | Map panel, Other maps | medium |
+| **Paint a realm inside a border or a climate region** in one go | `paint_realm` with `inside` | The Realm tool's **Fill** mode: click inside a closed border line or a region | Realm tool | small |
+| **Straits and coastal reefs found for you** | `find_straits`, `add_strait_reefs`, `add_coast_reefs` | **Find straits** and **Reefs along this coast** in the Roads tool's reef mode | Roads tool | medium |
+| **A gazetteer** (every named place, with its kind, region and notes, as text) | `export_gazetteer` | **Gazetteer (text)** in the world map's Export dialog | Export | small |
+| **How close the map is to a sketch** | `compare_to_reference` | **How close?** for a world map and a reference picture, as the trace bar already does for settlements | References panel | medium |
+| **Where one map lies on another** | `where_on_map` | Already mostly shown by Compare with; a "Show on the world map" link would do the rest | Other maps | small |
+
+## What stays with the AI
+
+- Requests in the DM's own words ("a snowy range, tallest in the north, with a pass for the old road") and many steps from one request.
+- Planning a whole town, a dungeon with a theme, or a redraw of a found map from start to finish (the generators, the readers and Fill like these are the pieces without it).
+- Explaining the water and the climate in words, and proposing names (never canon until the DM says so).
+
+## Suggested order
+
+1. The small ones that change the map: **sea level**, **Weather it** and **Land / Hills** for a selected area, **Drain it**, **Line it with houses**, **Follow the land** for settlement streets, the realm **Fill**, the **gazetteer**.
+2. The **Notes** panel (the brief), so the DM's own facts are in front of them without the AI.
+3. **Restore this area** and **Copy from this map**.
+4. **Straits and reefs**, **How close to a sketch**, and the small link for where a map lies.
+
+Each would follow the house rules: one undo step, held to a locked area where that applies, units shown in the DM's choice, and a test, with the AI's tool and the button sharing one piece of core code.
