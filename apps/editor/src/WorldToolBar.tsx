@@ -13,6 +13,7 @@ import type { AreaShape, Brush, Tool } from "./MapView.tsx";
 import { Popover, ToolBar } from "./ToolBar.tsx";
 import { TOOL_GROUPS } from "./toolDefs.ts";
 import { BrushSize } from "./BrushSize.tsx";
+import { ReefButtons, SeaLevelBox, WeatherMapButton } from "./MapActions.tsx";
 
 export const AREA_SHAPES: { id: AreaShape; label: string; tip: string }[] = [
   { id: "rect", label: "Rectangle", tip: "Drag from one corner to the opposite one" },
@@ -111,6 +112,7 @@ export function WorldToolBar({ tool, brush, onBrush, lineKind, onLineKind, lineA
           {(lineKind === "road" || lineKind === "trail") && (
             <label className="check"><input type="checkbox" checked={lineAuto} onChange={(e) => onLineAuto(e.target.checked)} /> Find the route over the terrain</label>
           )}
+          {lineKind === "reef" && <ReefButtons />}
         </>
       )}
       {tool === "river" && (
@@ -161,6 +163,8 @@ export function WorldToolBar({ tool, brush, onBrush, lineKind, onLineKind, lineA
             <span>Strength <b>{Math.round(brush.strength * 100)}%</b></span>
             <input type="range" min={5} max={100} value={Math.round(brush.strength * 100)} onChange={(e) => onBrush({ ...brush, strength: Number(e.target.value) / 100 })} />
           </label>
+          {(tool === "land" || tool === "water") && <SeaLevelBox />}
+          {tool === "smooth" && <WeatherMapButton />}
           {tool === "smooth" && (
             <label className="slider" title="How far the smoothing reaches. Raise it to soften a wide straight step or terrace in the land: it is spread into a slope about this wide. The coast stays where it is.">
               <span>Reach <b>{(brush.reach ?? 0) >= 2 ? `${brush.reach} px` : "near"}</b></span>

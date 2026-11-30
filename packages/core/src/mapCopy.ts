@@ -105,3 +105,21 @@ export function copyFeaturesFrom(src: Features | undefined, toDst: { s: number; 
   }
   return { patch, counts };
 }
+
+/**
+ * Everything a copy from map `src` into `dst` changes (Claude's copy_from_map, the Other maps section's Copy from): new heights for a box (`toSrc` turns dst px into src px),
+ * the things on it moved into dst's px, and the climate settings, for one `patch_heights` edit. Null when nothing of those kinds is there (or the land is already the same).
+ */
+export function copyFromMap(src: MapDoc, dst: MapDoc, toSrc: Affine, what: readonly Copyable[], area?: Shape): {
+  rect: Rect | null; data: Float32Array; features?: FeaturesPatch; meta?: { climate: NonNullable<MapDoc["meta"]["climate"]> }; counts: Record<string, number>; terrainCells: number;
+} | null {
+  const heights = what.includes("terrain") ? copyHeightsFrom(src, dst, toSrc, area) : null;
+  const inv = { s: 1 / toSrc.s, x: -toSrc.x / toSrc.s, y: -toSrc.y / toSrc.s };
+  const { patch, counts } = copyFeaturesFrom(src.features, inv, what.filter((w) => w !== "terrain" && w !== "climate"), area);
+  const climate = what.includes("climate") ? { climate: structuredClone(src.meta.climate ?? {}) } : undefined;
+  if (!heights && !Object.keys(counts).length && !climate) return null;
+  return {
+    rect: heights?.rect ?? null, data: heights?.data ?? new Float32Array(0), ...(Object.keys(counts).length && { features: patch }), ...(climate && { meta: climate }),
+    counts, terrainCells: heights?.changed ?? 0,
+  };
+}

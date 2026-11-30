@@ -62,9 +62,9 @@ export function SelectionBar({ selection, lock, lockPref, features, kmPerPx, can
         </label>
       )}
       {actions?.length ? (
-        <div className="sel-row sel-make" role="group" aria-label="Make something along the line" data-testid="selection-make">
+        <div className="sel-row sel-make" role="group" aria-label="Make something here" data-testid="selection-make">
           <span className="muted">Make it:</span>
-          {actions.map((a) => <button key={a.id} onClick={() => { a.run(); onClear(); }} title={a.title} data-testid={`selection-make-${a.id}`}>{a.label}</button>)}
+          {actions.map((a) => <button key={a.id} onClick={() => { a.run(); if (!a.keep) onClear(); }} title={a.title} data-testid={`selection-make-${a.id}`}>{a.label}</button>)}
           {makeOptions}
         </div>
       ) : null}

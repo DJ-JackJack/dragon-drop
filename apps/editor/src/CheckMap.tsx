@@ -26,7 +26,7 @@ export function CheckMapBox({ meta, onPick }: { meta: MapMeta; onPick: (id: stri
               <button className="place-row" disabled={!p.box && !p.id} onClick={() => { if (p.id) onPick(p.id); if (p.box) focusBus.show(p.box); }} title={p.box ? "Show it" : undefined}>
                 <span>{p.what}</span>
               </button>
-              {p.fix && <button onClick={() => store.send({ t: "cmd", cmd: { op: "features", patch: p.fix!.patch }, label: p.fix!.label })} data-testid="check-map-fix">{p.fix.label}</button>}
+              {p.fix && <button onClick={() => { const fx = p.fix!; if (fx.drain) store.send({ t: "drain_lake", x: fx.drain.x, y: fx.drain.y }); else if (fx.patch) store.send({ t: "cmd", cmd: { op: "features", patch: fx.patch }, label: fx.label }); }} data-testid="check-map-fix">{p.fix.label}</button>}
             </li>
           ))}
         </ul>

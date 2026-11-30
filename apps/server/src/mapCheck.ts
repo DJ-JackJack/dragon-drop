@@ -1,6 +1,6 @@
 /**
  * Check my map: a list of likely problems on the open map, each with where it is (in the map's own units) and, only where the fix is safe and undoable, a fix
- * (a features patch). World maps: lakes with no way out, rivers through very dry land or hollows, places and labels off the map or out at sea. Settlements: what
+ * (a features patch, or draining a lake). World maps: lakes with no way out, rivers through very dry land or hollows, places and labels off the map or out at sea. Settlements: what
  * check_city finds (buildings in water, on streets, on walls, overlapping or on steep ground, main streets that end nowhere, long bridges, fords on main streets, a
  * ring wall with no gate). Battlemaps: stairs, ladders and holes that lead nowhere, doors and windows not on a wall, and numbered rooms with no door or left dark on
  * a dark map.
@@ -20,7 +20,7 @@ export function worldProblems(doc: MapDoc, derived: Derived | null): MapProblem[
   const hy = derived?.hydro;
   if (hy) {
     for (const l of hy.lakes) if (l.outflow === "none" && l.areaKm2 >= 4 * kmPerPx * kmPerPx) {
-      out.push({ what: `A lake of ${Math.round(l.areaKm2).toLocaleString("en-US")} km² with no way out: right for a salt lake in dry land; otherwise drain it or give it an outlet (the AI's drain_lake).`, box: around(l.x, l.y, r) });
+      out.push({ what: `A lake of ${Math.round(l.areaKm2).toLocaleString("en-US")} km² with no way out: right for a salt lake in dry land; otherwise give it an outlet (cut through its lowest rim) or fill it in.`, box: around(l.x, l.y, r), fix: { label: "Give it a way out", drain: { x: l.x, y: l.y } } });
     }
     if (hy.dryShare > 0.15) out.push({ what: `${Math.round(hy.dryShare * 100)}% of the rivers' length runs through very dry land: a wetter climate region there, or fewer rivers (the Climate panel), may suit it better.` });
     if (hy.bowlShare > 0.25) out.push({ what: `${Math.round(hy.bowlShare * 100)}% of the rivers' length runs through hollows the water had to fill: smoothing or eroding the land there gives them a natural course.` });

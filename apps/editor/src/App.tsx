@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { groundCtl } from "./groundUi.ts";
 import { realmCtl } from "./realmUi.ts";
-import { type ChangeEntry, LAND_STARTS, type LandStart, citySizeForPlace, placeKind, selectionFromIds, type Features, type LabelKind, type LineKind, type MapMeta, type PlaceType, type Rect, type RefInfo, type SelectableShape, type SelectedFeatureKind, lineLengthKm, planRegional, MI_PER_KM, distUnit, distWord, fmtLen, fmtTable, fromFt, fromKm, fromM, lenUnit, lenWord, toFt, toKm, toM, unitsFor } from "@mapmaker/core";
+import { type ChangeEntry, LAND_STARTS, type LandStart, citySizeForPlace, placeKind, selectionFromIds, type Features, type LabelKind, type LineKind, type MapMeta, type PlaceType, type Rect, type RefInfo, type SelectableShape, type SelectedFeatureKind, lineLengthKm, selectionShape, planRegional, MI_PER_KM, distUnit, distWord, fmtLen, fmtTable, fromFt, fromKm, fromM, lenUnit, lenWord, toFt, toKm, toM, unitsFor } from "@mapmaker/core";
 import { SketchDialog } from "./SketchDialog.tsx";
 import { PICTURE_RULE, References } from "./References.tsx";
 import { onBeforeCopy, onBeforePaste, onCopyEvent, onPasteEvent } from "./clipboard.ts";
@@ -26,6 +26,7 @@ import { type AreaShape, type Brush, type Tool, MapView, worldViewBox } from "./
 import { PlayerScreenBox } from "./revealUi.tsx";
 import { cityLineActions, worldLineActions } from "./lineUi.ts";
 import { LineMakeOptions } from "./LineMakeOptions.tsx";
+import { AreaMakeOptions, worldAreaActions } from "./MapActions.tsx";
 import { recallTool, rememberTool } from "./viewMemory.ts";
 import { FindAnything } from "./FindAnything.tsx";
 import { CheckMapBox } from "./CheckMap.tsx";
@@ -138,6 +139,8 @@ export function App() {
   const isBattle = s.meta?.kind === "battle";
   const isCity = s.meta?.kind === "city";
   const isWorld = !isBattle && !isCity;
+  // (a selected area, or a selected climate region: the selection bar's Make it for an area)
+  const selArea = isWorld && s.selection && s.selection.kind !== "line" && s.selection.kind !== "point" ? selectionShape(s.selection, s.features) : null;
   const [cui, setCui] = useState<CityUi>(defaultCityUi);
   const onCui = useCallback((p: Partial<CityUi>) => setCui((c) => ({ ...c, ...p })), []);
   useEffect(() => setCui((c) => (c.selected.length ? { ...c, selected: [] } : c)), [s.meta?.id]);
@@ -384,8 +387,8 @@ export function App() {
           <SelectionBar
             selection={s.selection} lock={s.selectionLock} lockPref={s.lockPref} features={s.features} kmPerPx={s.meta?.kmPerPx ?? 1}
             canAsk={!!desktop} onClear={clearSelection} onLockPref={(on) => store.setLockPref(on)} onAsk={onAsk}
-            actions={s.selection?.kind === "line" && s.meta ? worldLineActions(s.selection.points) : undefined}
-            makeOptions={s.selection?.kind === "line" && s.meta ? <LineMakeOptions /> : undefined}
+            actions={s.selection?.kind === "line" && s.meta ? worldLineActions(s.selection.points) : selArea ? worldAreaActions(selArea) : undefined}
+            makeOptions={s.selection?.kind === "line" && s.meta ? <LineMakeOptions /> : selArea ? <AreaMakeOptions shape={selArea} /> : undefined}
           />
         </MapView>
         )}

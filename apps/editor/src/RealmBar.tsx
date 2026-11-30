@@ -12,7 +12,7 @@ import { NoteLink, openNoteLink } from "./NoteLink.tsx";
 import { ask } from "./dialogs.tsx";
 import { BrushSize, across, half } from "./BrushSize.tsx";
 
-export const REALM_HINT = "Paint a realm onto the land: choose it above (or make one with + New realm, under your own name for it), then drag. Land only keeps the sea out, so a realm stops at the coast; Round neighbours paints only land nobody has yet. Each stroke is one undo step.";
+export const REALM_HINT = "Paint a realm onto the land: choose it above (or make one with + New realm, under your own name for it), then drag; or Fill, and click inside a closed border or a climate region. Land only keeps the sea out, so a realm stops at the coast; Round neighbours paints only land nobody has yet. Each stroke or fill is one undo step.";
 
 const sendRealm = (r: MapRealm, label: string) => store.send({ t: "cmd", cmd: { op: "features", patch: { upsertRealms: [r] } }, label });
 
@@ -43,17 +43,18 @@ export function RealmToolBar() {
         onClick={async () => { const name = await ask("Name of the new realm:", "", "Add realm"); if (name) { const why = addRealm(realms, name); if (why) window.alert(why); } }}
         data-testid="realm-add"
       >+ New realm</button>
-      <div className="seg" role="group" aria-label="Paint or erase">
-        <button className={st.erase ? "" : "on"} onClick={() => realmCtl.set({ erase: false })} data-testid="realm-paint">Paint</button>
-        <button className={st.erase ? "on" : ""} onClick={() => realmCtl.set({ erase: true })} title="Take land away from every realm under the brush (or, with Only ticked, from the chosen realm alone)" data-testid="realm-erase">Erase</button>
+      <div className="seg" role="group" aria-label="Paint, fill or erase">
+        <button className={!st.erase && !st.fill ? "on" : ""} onClick={() => realmCtl.set({ erase: false, fill: false })} data-testid="realm-paint">Paint</button>
+        <button className={!st.erase && st.fill ? "on" : ""} onClick={() => realmCtl.set({ erase: false, fill: true })} title="Click inside a closed border or a climate region: the realm fills it (one undo step)" data-testid="realm-fill">Fill</button>
+        <button className={st.erase ? "on" : ""} onClick={() => realmCtl.set({ erase: true, fill: false })} title="Take land away from every realm under the brush (or, with Only ticked, from the chosen realm alone)" data-testid="realm-erase">Erase</button>
       </div>
       {st.erase && chosen && (
         <label className="check" title="Erase only this realm's land, leaving other realms under the brush as they are">
           <input type="checkbox" checked={st.eraseOnly} onChange={(e) => realmCtl.set({ eraseOnly: e.target.checked })} data-testid="realm-erase-only" /> Only {chosen.name}
         </label>
       )}
-      <BrushSize label="Brush" value={st.radius} min={2} max={300} show={across} unshow={half} unit="px across" testId="realm-brush" title="How wide the brush is, in map pixels. [ and ] change it too."
-        onChange={(v) => realmCtl.set({ radius: v })} />
+      {!(st.fill && !st.erase) && <BrushSize label="Brush" value={st.radius} min={2} max={300} show={across} unshow={half} unit="px across" testId="realm-brush" title="How wide the brush is, in map pixels. [ and ] change it too."
+        onChange={(v) => realmCtl.set({ radius: v })} />}
       <label className="check"><input type="checkbox" checked={st.landOnly} onChange={(e) => realmCtl.set({ landOnly: e.target.checked })} /> Land only</label>
       {!st.erase && <label className="check" title="Paint only land that belongs to no realm yet: a stroke along a neighbour fills up to its border without taking its land"><input type="checkbox" checked={st.onlyEmpty} onChange={(e) => realmCtl.set({ onlyEmpty: e.target.checked })} /> Round neighbours</label>}
     </>

@@ -1103,7 +1103,9 @@ export function CityView({ meta, features, ui, onUi, labelScale = 1, children }:
     requestDraw();
     if (!pts || pts.length < 2) return;
     const clean = inside(pts)!, kind = uiRef.current.streetKind, bridge = uiRef.current.streetBridge, id = newFeatureId("t");
-    sendCityFeatures({ upsertStreets: [{ id, points: clean, width: streetWidthFor(kind), kind, ...(bridge !== "auto" && { bridge }) }] }, `Add ${kind}`);
+    // Follow the land: the hub routes it between the points (round hills, across water where it is narrow), as one edit
+    if (uiRef.current.streetFollow) store.send({ t: "route_street", points: clean, kind, bridge, id });
+    else sendCityFeatures({ upsertStreets: [{ id, points: clean, width: streetWidthFor(kind), kind, ...(bridge !== "auto" && { bridge }) }] }, `Add ${kind}`);
     onUiRef.current({ selected: [id] });
   }
 

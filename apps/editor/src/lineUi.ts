@@ -7,7 +7,8 @@ import { type CitySpec, type FeaturesPatch, type LineShapeKind, LINE_SHAPE_NAMES
 import { store } from "./store.ts";
 
 type Pt = [number, number];
-export interface LineAction { id: string; label: string; title: string; run: () => void }
+/** A Make it button on the selection bar. `keep`: the selection stays afterwards (an area, so one action can follow another). */
+export interface LineAction { id: string; label: string; title: string; run: () => void; keep?: boolean }
 
 const send = (patch: FeaturesPatch, label: string) => store.send({ t: "cmd", cmd: { op: "features", patch }, label });
 

@@ -34,6 +34,8 @@ export interface CityUi {
   /** What the next street is, and what it becomes where it crosses water ("auto": stone for avenues and streets, wood for the rest). */
   streetKind: StreetKind;
   streetBridge: "auto" | "stone" | "wood" | "none";
+  /** New streets follow the land: routed between the clicked points round hills and across water where it is narrow (the hub's route_street). */
+  streetFollow: boolean;
   /** Ground material id and brush radius in metres. */
   material: number;
   brush: number;
@@ -70,7 +72,7 @@ export interface CityUi {
 }
 
 export const defaultCityUi: CityUi = {
-  tool: "pan", selected: [], roof: "slate", roofSource: "assets", roofPick: null, kind: "house", angle: 0, streetKind: "street", streetBridge: "auto", material: 4, brush: 6,
+  tool: "pan", selected: [], roof: "slate", roofSource: "assets", roofPick: null, kind: "house", angle: 0, streetKind: "street", streetBridge: "auto", streetFollow: false, material: 4, brush: 6,
   landMode: "raise", landHeight: 15, landSize: 80, landBrush: 30, landStrength: 2, landShare: 0.6, waterMode: "lake", waterWidth: 8, waterDepth: 1.5, fillExamples: [], fillDensity: 1, fillEdge: true, treeKind: "wood", treeSize: 0, treeSpecies: "", wallKind: "stone", wallTowers: 40, labelKind: "district", labelSize: 1, contours: true, names: true,
 };
 

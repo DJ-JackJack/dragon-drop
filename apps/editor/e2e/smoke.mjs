@@ -577,6 +577,16 @@ try {
     await page.getByTestId("inspector").getByText("Reef").first().waitFor({ timeout: 5000 });
     await page.getByTestId("inspector").getByRole("button", { name: "Delete" }).click();
     await rows(/reef/).first().waitFor({ state: "detached", timeout: 10000 });
+    // reefs found for you across the straits of a ring of islands (or a note that the map has no ring: its land isn't known here); taken back
+    await page.getByTestId("reefs-straits").click();
+    let reefsDone = false, noRing = false;
+    for (let k = 0; k < 80 && !reefsDone && !noRing; k++) {
+      reefsDone = (await page.getByTestId("history").getByText(/across the straits$/).count()) > 0;
+      noRing = (await page.getByTestId("picture-note").getByText(/No ring of islands/).count()) > 0;
+      if (!reefsDone && !noRing) await page.waitForTimeout(250);
+    }
+    if (!reefsDone && !noRing) fail("Reefs across the straits neither added reefs nor said why not");
+    if (reefsDone) await page.getByRole("button", { name: /Undo/ }).click();
     // realms: the Realm tool adds a realm under the DM's name and paints it (land only off: the test map's land isn't known here), one undo step each
     await page.getByRole("button", { name: "Realm", exact: true }).click();
     // (the tool bar's + New realm, the playtest's first look for it; the list's own new-realm box stays)
@@ -611,6 +621,23 @@ try {
     await page.getByLabel("Land only").check();
     await page.getByRole("button", { name: /Undo/ }).click();
     await page.getByRole("button", { name: /Undo/ }).click();
+    // the realm's Fill: a closed border drawn with the Roads tool, then the realm fills it in one click; both taken back
+    await page.getByRole("button", { name: "Roads", exact: true }).click();
+    await page.getByTestId("line-kind").selectOption("border");
+    for (const [mx, my] of [[350, 330], [560, 340], [540, 520], [340, 500]]) await page.mouse.click(sx(mx), sy(my));
+    await page.mouse.click(sx(350) + 2, sy(330) + 2);
+    await rows(/border/).first().waitFor({ timeout: 10000 });
+    await page.getByTestId("line-kind").selectOption("road");
+    await page.getByRole("button", { name: "Realm", exact: true }).click();
+    await page.getByLabel("Land only").uncheck();
+    await page.getByTestId("realm-fill").click();
+    await page.mouse.click(sx(450), sy(420));
+    await page.getByTestId("history").getByText("Fill the border with realm Test Realm").first().waitFor({ timeout: 10000 });
+    await page.getByTestId("realm-paint").click();
+    await page.getByLabel("Land only").check();
+    await page.getByRole("button", { name: /Undo/ }).click();
+    await page.getByRole("button", { name: /Undo/ }).click();
+    await rows(/border/).first().waitFor({ state: "detached", timeout: 10000 });
     // the Ground brush (biome brushes): a kind of ground painted over the climate's, one undo step a stroke, and Clear all
     await page.getByRole("button", { name: "Ground", exact: true }).click();
     await page.getByTestId("ground-menu").click();
@@ -1481,6 +1508,42 @@ try {
     await page.getByRole("button", { name: /Undo/ }).click();
     await page.getByTestId("history").getByText("Coast along the line").first().waitFor({ state: "detached", timeout: 10000 }).catch(() => {});
     await page.getByTestId("area-rect").click();
+    // an area's Make it row: weathered, new land, and the land put back from a checkpoint (one undo step each, all taken back)
+    await page.mouse.move(rb.x + rb.width * 0.4, rb.y + rb.height * 0.4);
+    await page.mouse.down();
+    await page.mouse.move(rb.x + rb.width * 0.55, rb.y + rb.height * 0.55, { steps: 6 });
+    await page.mouse.up();
+    await page.getByTestId("selection-make-weather").click();
+    await page.getByTestId("history").getByText("Weather the selected area").first().waitFor({ timeout: 30000 });
+    await page.getByTestId("selection-make-land").click();
+    await page.getByTestId("history").getByText("Land in the selected area").first().waitFor({ timeout: 10000 });
+    await page.getByTestId("area-restore-from").selectOption({ label: "Before test" });
+    await page.getByTestId("area-restore").click();
+    await page.getByTestId("history").getByText('Put back the land of an area from "Before test"').first().waitFor({ timeout: 10000 });
+    await page.screenshot({ path: path.join(shots, "e2e-4c-area-make.png") });
+    for (let k = 0; k < 3; k++) await page.getByRole("button", { name: /Undo/ }).click();
+    // copy the land from the detail map back into this map (Other maps), taken back
+    await page.getByTestId("copy-from-select").selectOption({ label: "Test Detail" });
+    await page.getByTestId("copy-in-area").uncheck(); // (the whole detail map: the test's selected area lies outside it)
+    await page.getByTestId("copy-from-go").click();
+    await page.getByTestId("dialog-ok").click();
+    let copied = false, nothing = false;
+    for (let k = 0; k < 80 && !copied && !nothing; k++) {
+      copied = (await page.getByTestId("history").getByText(/^Copy terrain from Test Detail/).count()) > 0;
+      nothing = (await page.getByText(/Nothing to copy/).count()) > 0;
+      if (!copied && !nothing) await page.waitForTimeout(250);
+    }
+    if (!copied && !nothing) fail("Copy from Test Detail neither copied nor said why not");
+    if (copied) await page.getByRole("button", { name: /Undo/ }).click();
+    if (nothing) await page.getByText(/Nothing to copy/).click(); // (an error stays until dismissed, and hides the notes later steps wait for)
+    await page.getByTestId("selection-clear").click();
+    // the sea level, beside the Land and Water brushes (one undo step, taken back)
+    await page.getByRole("button", { name: "Land", exact: true }).click();
+    await page.getByTestId("sea-level").fill("100");
+    await page.getByTestId("sea-level").press("Enter");
+    await page.getByTestId("history").getByText(/^Sea level: 100 /).first().waitFor({ timeout: 10000 });
+    await page.getByRole("button", { name: /Undo/ }).click();
+    await page.getByRole("button", { name: "Select area", exact: true }).click();
   }
 
   // Selecting: drag an area (rectangle, circle, freehand), click for a point, see the bar and the gold outline, lock and unlock, Esc clears; the server shares it with Claude
@@ -1711,6 +1774,23 @@ try {
     await page.getByTestId("selection-make-street").click();
     await page.getByTestId("history").getByText("Street along the line").first().waitFor({ timeout: 10000 });
     await status(/3 streets/);
+    // that street, selected and lined with houses (one undo step, taken back)
+    await page.getByTestId("ctool-select").click();
+    await page.mouse.click(cx(200), cy(385));
+    await page.getByTestId("city-line-houses-go").click();
+    await page.getByTestId("history").getByText(/^Line the street with \d+ buildings/).first().waitFor({ timeout: 10000 });
+    await page.getByRole("button", { name: /Undo/ }).click();
+    await status(/3 streets/);
+    // the Street tool's Follow the land: routed between the clicked points (one undo step, taken back)
+    await page.getByTestId("ctool-street").click();
+    await page.getByTestId("city-street-follow").check();
+    await page.mouse.click(cx(60), cy(330));
+    await page.mouse.dblclick(cx(330), cy(320));
+    await page.getByTestId("history").getByText(/^Add street following the land/).first().waitFor({ timeout: 20000 });
+    await status(/4 streets/);
+    await page.getByRole("button", { name: /Undo/ }).click();
+    await status(/3 streets/);
+    await page.getByTestId("city-street-follow").uncheck();
     // trees: a wood (an outline finished by a double-click) and one tree; then a cold climate
     await page.getByTestId("ctool-trees").click(); // (the rail: the keyboard is still in the height box)
     await page.mouse.click(cx(60), cy(40));

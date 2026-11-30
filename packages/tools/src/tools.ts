@@ -11,10 +11,10 @@ import {
   WIND_NAMES, type WindName, findStraits, findOuterCoasts, type StraitsResult,
   RIVER_SIZE_SHARE, type HydroSummary, type RiverSize, type RiverSource, landCellNear, resolveRiverSources,
   type RoofPools, type BattleExportFormat, GROUND_INFO, PAINTABLE_GROUNDS, PLACE_KINDS, PLACE_TYPE_IDS, type Selection, type ViewInfo, cleanSelection, describeSelection, selectionFocusRect, selectionReport, selectionShape, cityLineFacts, landAt, hexKey,
-  type LakeShape, type NamedWater, type RiverNet, type LinkedMap, COPYABLE, copyFeaturesFrom, copyHeightsFrom, heightsFromState, mapTransform,
+  type LakeShape, type NamedWater, type RiverNet, type LinkedMap, COPYABLE, heightsFromState, mapTransform,
   MAX_SMOOTH_REACH_PX, TRAVEL_MODES, type TravelModeId, battleRoute, battleSpec, cityRoute, describeRoute, surveyRoute, travelEstimates,
   cleanNameSize, type Units, DEFAULT_UNITS, unitsFor, fmtTable, fmtLenBoth, tidy,
-  LINE_SHAPE_KINDS, LINE_SHAPE_MAX_PX, MAX_LINE_POINTS, lineSideDirection, resolveLineShape,
+  LINE_SHAPE_KINDS, LINE_SHAPE_MAX_PX, MAX_LINE_POINTS, lineSideDirection, resolveLineShape, reefsAcrossStraits, reefsAlongCoasts, copyFromMap,
 } from "@mapmaker/core";
 import { ASSET_TOOLS, ASSET_BATTLE_TOOL_NAMES } from "./assetTools.ts";
 import { BATTLE_TOOLS, battleSummary } from "./battleTools.ts";
@@ -985,13 +985,10 @@ export const TOOLS = [
       const t = mapTransform(maps.get(doc.meta.id) ?? doc.meta, maps.get(src.meta.id) ?? src.meta, maps);
       if (!t) return fail(`${src.meta.name} and ${doc.meta.name} don't lie over each other (not the same size, and neither was made from the other), so their positions can't be matched.`);
       const area = i.area && i.area.type !== "all" ? normShape(i.area) : undefined;
-      const heights = i.what.includes("terrain") ? copyHeightsFrom(src, doc, t.f, area) : null;
-      const inv = { s: 1 / t.f.s, x: -t.f.x / t.f.s, y: -t.f.y / t.f.s };
-      const { patch, counts } = copyFeaturesFrom(src.features, inv, i.what.filter((w) => w !== "terrain" && w !== "climate"), area);
-      const climate = i.what.includes("climate") ? { climate: structuredClone(src.meta.climate ?? {}) } : undefined;
-      if (!heights && !Object.keys(counts).length && !climate) return text("Nothing to copy: nothing of those kinds is there (or the land is already the same).");
-      const res = ctx.execute({ op: "patch_heights", rect: heights?.rect ?? null, data: heights?.data ?? new Float32Array(0), ...(Object.keys(counts).length && { features: patch }), ...(climate && { meta: climate }), label: `Copy ${i.what.join(", ")} from ${src.meta.name}` });
-      return json({ change: res.seq, from: src.meta.name, linked: t.how.length ? t.how : ["the same frame"], terrain_cells: heights?.changed ?? 0, ...counts, ...(climate && { climate: "copied" }), note: "render_preview to look; the rivers are worked out again in a moment." });
+      const c = copyFromMap(src, doc, t.f, i.what, area);
+      if (!c) return text("Nothing to copy: nothing of those kinds is there (or the land is already the same).");
+      const res = ctx.execute({ op: "patch_heights", rect: c.rect, data: c.data, ...(c.features && { features: c.features }), ...(c.meta && { meta: c.meta }), label: `Copy ${i.what.join(", ")} from ${src.meta.name}` });
+      return json({ change: res.seq, from: src.meta.name, linked: t.how.length ? t.how : ["the same frame"], terrain_cells: c.terrainCells, ...c.counts, ...(c.meta && { climate: "copied" }), note: "render_preview to look; the rivers are worked out again in a moment." });
     },
   }),
 
@@ -1751,16 +1748,7 @@ export const TOOLS = [
       if (!r.straits.length) return fail("No straits found (no ring of islands). Pass centre or lower ring_fraction, or draw the reefs with add_line.");
       const picked = (i.which ?? r.straits.map((_, n) => n)).filter((n) => n < r.straits.length);
       if (!picked.length) return fail("None of those strait indices exist. Use find_straits.");
-      const lines: MapLine[] = picked.map((n) => {
-        const st = r.straits[n], [ax, ay] = st.from, [bx, by] = st.to, len = Math.hypot(bx - ax, by - ay) || 1, nx = -(by - ay) / len, ny = (bx - ax) / len;
-        // a gentle S across the water, repeatable for the same strait
-        const wob = (k: number) => ((((Math.imul(Math.round(ax * 31 + ay * 17 + k * 101), 2654435761) >>> 0) % 1000) / 1000) - 0.5) * 0.18 * len;
-        const pts: [number, number][] = [[ax, ay], [ax + (bx - ax) / 3 + nx * wob(1), ay + (by - ay) / 3 + ny * wob(1)], [ax + (2 * (bx - ax)) / 3 + nx * wob(2), ay + (2 * (by - ay)) / 3 + ny * wob(2)], [bx, by]];
-        return {
-          id: newFeatureId("m"), kind: "reef" as const, name: i.name ?? "Razor reefs", points: pts.map(([x, y]) => [Math.round(x * 10) / 10, Math.round(y * 10) / 10] as [number, number]),
-          ...(i.notes && { notes: i.notes }),
-        };
-      });
+      const lines = reefsAcrossStraits(r, { which: picked, name: i.name, notes: i.notes, newId: () => newFeatureId("m") });
       const res = ctx.execute({ op: "features", patch: { upsertLines: lines }, label: `Add ${lines.length} reef${lines.length === 1 ? "" : "s"} across the straits` });
       return json({ change: res.seq, added: lines.map((l, k) => ({ id: l.id, strait: picked[k], compass: r.straits[picked[k]].compass, width_km: r.straits[picked[k]].widthKm })) });
     },
@@ -1797,13 +1785,7 @@ export const TOOLS = [
       if (!pieces.length) return fail("No outer coast found (no ring of islands). Pass centre or lower ring_fraction, or draw the reefs with add_line.");
       const totalKm = Math.round(pieces.reduce((a, p) => a + p.lengthPx, 0) * doc.meta.kmPerPx);
       if (i.dry_run) return json({ would_add: pieces.length, total_km: totalKm, total_miles: Math.round(totalKm * 0.621371), cleared_areas: clear.length });
-      const lines: MapLine[] = [];
-      for (const p of pieces) {
-        for (let at = 0; at < p.points.length - 1; at += 300) {
-          const chunk = p.points.slice(at, at + 301);
-          if (chunk.length >= 2) lines.push({ id: newFeatureId("m"), kind: "reef", name: i.name ?? "Razor reefs", points: chunk, ...(i.notes && { notes: i.notes }) });
-        }
-      }
+      const lines = reefsAlongCoasts(pieces, { name: i.name, notes: i.notes, newId: () => newFeatureId("m") });
       const res = ctx.execute({ op: "features", patch: { upsertLines: lines }, label: `Add reefs along the outer coasts (${lines.length} stretches)` });
       return json({ change: res.seq, added: lines.length, total_km: totalKm, total_miles: Math.round(totalKm * 0.621371), cleared_areas: clear.length });
     },

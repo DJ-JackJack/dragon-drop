@@ -21,6 +21,7 @@ import { nextRoofPicture, roofAssetsStore, roofChoiceFor } from "./roofAssetsCli
 import { RoofPicturePicker, roofPictureName } from "./RoofPicturePicker.tsx";
 import { assetUrl } from "./assetsApi.ts";
 import { BrushSize } from "./BrushSize.tsx";
+import { LineWithHouses } from "./MapActions.tsx";
 
 /** A roof picture's name for people: "Roof Texture Tile Red A1". */
 const pictureName = (asset: string) => (asset.split("/").pop() ?? asset).replace(/\.[^.]+$/, "").replace(/[_-]+/g, " ");
@@ -133,6 +134,9 @@ export function CityToolBar({ ui, onUi }: { ui: CityUi; onUi: (p: Partial<CityUi
             <select value={ui.streetBridge} onChange={(e) => onUi({ streetBridge: e.target.value as CityUi["streetBridge"] })} data-testid="city-street-bridge" title="Where the street crosses water (ground painted as water) it becomes a bridge">
               {BRIDGE_CHOICES.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
             </select>
+          </label>
+          <label className="check" title="The street finds its own way between the points you click: it winds rather than climb too steeply, goes round buildings and crosses water where it is narrow. Click a few points (a gate, the market, the bridge-head), not every bend.">
+            <input type="checkbox" checked={ui.streetFollow} onChange={(e) => onUi({ streetFollow: e.target.checked })} data-testid="city-street-follow" /> Follow the land
           </label>
         </>
       )}
@@ -388,12 +392,13 @@ export function CityInspector({ features, ui, onUi }: { features: Features; ui: 
     <div className="row"><button onClick={() => onUi({ tool: "cityfill", fillExamples: buildings.map((b) => b.id) })} title="Fill an area with buildings like these: their sizes, turns, spacing and roofs" data-testid="city-fill-like">Fill an area like {buildings.length === 1 ? "this" : "these"}…</button></div>
   );
   if (buildings.length === 1 && !streets.length) return <><BuildingEditor b={buildings[0]} roofSource={ui.roofSource} onClear={clear} onRemove={remove} />{fillButton}</>;
-  if (streets.length === 1 && !buildings.length) return <StreetEditor s={streets[0]} onClear={clear} onRemove={remove} />;
+  if (streets.length === 1 && !buildings.length) return <><StreetEditor s={streets[0]} onClear={clear} onRemove={remove} /><LineWithHouses streets={streets} /></>;
   return (
     <section data-testid="city-inspector">
       <h3>{total} selected</h3>
       <p className="muted">{buildings.length} building{buildings.length === 1 ? "" : "s"}, {streets.length} street{streets.length === 1 ? "" : "s"}{walls.length ? `, ${walls.length} wall${walls.length === 1 ? "" : "s"}` : ""}{trees.length ? `, ${trees.length} group${trees.length === 1 ? "" : "s"} of trees` : ""}. Drag to move them together.</p>
       {fillButton}
+      {streets.length > 0 && <LineWithHouses streets={streets} />}
       {buildings.length > 0 && (
         <>
           <label className="field">Roof for all the buildings

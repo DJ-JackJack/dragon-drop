@@ -4,6 +4,7 @@
  * their coasts come closest) is a strait. Used to lay razor reefs across them, but it only measures: nothing is changed.
  */
 import type { HeightField } from "./doc.ts";
+import type { MapLine } from "./features.ts";
 
 export interface RingIsland {
   /** Position in the ring (0 = the first clockwise from north). */
@@ -249,4 +250,33 @@ export function findOuterCoasts(height: HeightField, seaLevel: number, kmPerPx: 
     }
   }
   return pieces;
+}
+
+/**
+ * Reefs across the straits (Claude's add_strait_reefs, the Roads tool's Reefs across the straits): one line a strait, coast to coast, a gentle S across the water that is
+ * the same every time for the same strait. `which` picks straits by their index (default all).
+ */
+export function reefsAcrossStraits(r: StraitsResult, o: { newId: () => string; which?: number[]; name?: string; notes?: string }): MapLine[] {
+  const picked = (o.which ?? r.straits.map((_, n) => n)).filter((n) => n >= 0 && n < r.straits.length);
+  return picked.map((n) => {
+    const st = r.straits[n], [ax, ay] = st.from, [bx, by] = st.to, len = Math.hypot(bx - ax, by - ay) || 1, nx = -(by - ay) / len, ny = (bx - ax) / len;
+    const wob = (k: number) => ((((Math.imul(Math.round(ax * 31 + ay * 17 + k * 101), 2654435761) >>> 0) % 1000) / 1000) - 0.5) * 0.18 * len;
+    const pts: [number, number][] = [[ax, ay], [ax + (bx - ax) / 3 + nx * wob(1), ay + (by - ay) / 3 + ny * wob(1)], [ax + (2 * (bx - ax)) / 3 + nx * wob(2), ay + (2 * (by - ay)) / 3 + ny * wob(2)], [bx, by]];
+    return {
+      id: o.newId(), kind: "reef" as const, name: o.name ?? "Razor reefs", points: pts.map(([x, y]) => [Math.round(x * 10) / 10, Math.round(y * 10) / 10] as [number, number]),
+      ...(o.notes && { notes: o.notes }),
+    };
+  });
+}
+
+/** Reefs along the outer coasts (Claude's add_coast_reefs, the Roads tool's Reefs along the outer coasts): one line a stretch of coast, at most 301 points each. */
+export function reefsAlongCoasts(pieces: CoastPiece[], o: { newId: () => string; name?: string; notes?: string }): MapLine[] {
+  const lines: MapLine[] = [];
+  for (const p of pieces) {
+    for (let at = 0; at < p.points.length - 1; at += 300) {
+      const chunk = p.points.slice(at, at + 301);
+      if (chunk.length >= 2) lines.push({ id: o.newId(), kind: "reef", name: o.name ?? "Razor reefs", points: chunk, ...(o.notes && { notes: o.notes }) });
+    }
+  }
+  return lines;
 }

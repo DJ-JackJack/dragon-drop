@@ -3,13 +3,15 @@
  * A stroke paints into a copy of the realm grid as the mouse moves (drawn as a wash on top, `draw`), and is sent as one edit when the mouse is let go.
  */
 import { useSyncExternalStore } from "react";
-import { type MapRealm, type RealmGrid, decodeRealmCells, encodeRealmCells, hexToRgb, paintRealmCells, realmGridOf } from "@mapmaker/core";
+import { type MapRealm, type RealmGrid, decodeRealmCells, encodeRealmCells, hexToRgb, paintRealmCells, pointInPolygon, polygonArea, realmGridOf } from "@mapmaker/core";
 import { store } from "./store.ts";
 
 export interface RealmSettings {
   /** The realm being painted (its id). */
   realm: string | null;
   erase: boolean;
+  /** Fill instead of paint: a click fills the inside of the closed border or climate region under it (the smallest, when they nest). */
+  fill: boolean;
   /** Brush radius, map px. */
   radius: number;
   landOnly: boolean;
@@ -23,7 +25,7 @@ let state: RealmSettings = loadSettings();
 const listeners = new Set<() => void>();
 
 function loadSettings(): RealmSettings {
-  const base: RealmSettings = { realm: null, erase: false, radius: 30, landOnly: true, onlyEmpty: false, eraseOnly: false };
+  const base: RealmSettings = { realm: null, erase: false, fill: false, radius: 30, landOnly: true, onlyEmpty: false, eraseOnly: false };
   try {
     const s = JSON.parse(localStorage.getItem("dd.realm") ?? "{}") as Partial<RealmSettings>;
     return { ...base, ...(typeof s.radius === "number" && { radius: s.radius }), ...(typeof s.landOnly === "boolean" && { landOnly: s.landOnly }), ...(typeof s.onlyEmpty === "boolean" && { onlyEmpty: s.onlyEmpty }) };
@@ -49,6 +51,22 @@ export const realmCtl = {
     const f = store.getState().features, realm = (f.realms ?? []).find((r) => r.id === state.realm) ?? null;
     if (!state.erase && !realm) return "Choose a realm in the bar above first, or make a new one with + New realm.";
     const grid = realmGridOf({ meta, features: f }), cells = decodeRealmCells(grid);
+    if (state.fill && !state.erase && realm) {
+      // Fill: the inside of the closed border line or climate region that was clicked (the smallest round the click), one edit
+      const outlines = [
+        ...(f.lines ?? []).filter((l) => l.kind === "border" && l.closed && l.points.length >= 3).map((l) => ({ name: l.name ?? "the border", points: l.points as [number, number][] })),
+        ...(f.regions ?? []).filter((r) => r.polygon.length >= 3).map((r) => ({ name: r.name, points: r.polygon as [number, number][] })),
+      ].filter((o) => pointInPolygon(m.x, m.y, o.points)).sort((a, b) => Math.abs(polygonArea(a.points)) - Math.abs(polygonArea(b.points)));
+      const o = outlines[0];
+      if (!o) return "Click inside a closed border (Roads tool, Border, closed on its first point) or a climate region to fill it.";
+      const changed = paintRealmCells(cells, grid, {
+        n: realm.n, polygon: o.points, onlyEmpty: state.onlyEmpty,
+        ...(state.landOnly && { landOnly: { heights: hf.data, w: hf.w, h: hf.h, seaLevel: meta.seaLevel } }),
+      });
+      if (!changed) return `Nothing changed inside ${o.name}: it is already ${realm.name}'s${state.onlyEmpty ? ", or belongs to another realm (Round neighbours is on)" : ""}.`;
+      store.send({ t: "cmd", cmd: { op: "features", patch: { setRealmCells: encodeRealmCells(grid, cells) } }, label: `Fill ${o.name} with realm ${realm.name}` });
+      return null;
+    }
     const preview = document.createElement("canvas");
     preview.width = grid.w; preview.height = grid.h;
     stroke = { realm, grid, cells, changed: 0, last: m, preview, rgb: realm ? hexToRgb(realm.colour) : null };

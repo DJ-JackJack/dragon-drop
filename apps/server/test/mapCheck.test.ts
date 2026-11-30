@@ -28,7 +28,7 @@ describe("check my map", () => {
     expect(what).toMatch(/A door that isn't on a wall/);
     expect(what).toMatch(/no level above/);
     const dark = ps.find((p) => /Room 1 \(Vault\) is dark/.test(p.what))!;
-    expect(dark.fix?.patch.upsertLights?.[0]).toMatchObject({ x: 5, y: 4.5 });
+    expect(dark.fix?.patch?.upsertLights?.[0]).toMatchObject({ x: 5, y: 4.5 });
     expect(ps.some((p) => /Room 2 \(Hall\) is dark/.test(p.what))).toBe(false);
   });
 
@@ -39,7 +39,7 @@ describe("check my map", () => {
     doc.features = { places: [{ id: "p1", name: "Lost", type: "town", x: 130, y: 20 }, { id: "p2", name: "Drowned", type: "town", x: 80, y: 50 }, { id: "p3", name: "Fine", type: "town", x: 20, y: 50 }], labels: [] };
     const ps = mapProblems(doc, null, []);
     const off = ps.find((p) => p.id === "p1")!;
-    expect(off.fix?.patch.upsertPlaces?.[0].x).toBeLessThan(100);
+    expect(off.fix?.patch?.upsertPlaces?.[0].x).toBeLessThan(100);
     expect(ps.find((p) => p.id === "p2")?.what).toMatch(/out at sea/);
     expect(ps.some((p) => p.id === "p3")).toBe(false);
   });

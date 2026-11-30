@@ -29,6 +29,7 @@ import type { AssetLibrary } from "./assets.ts";
 import { dressBattleWithPacks } from "./battlePack.ts";
 import { mapProblems } from "./mapCheck.ts";
 import { ROOF_STYLES, type Swatch, drawCityNames as drawPreviewCityNames, drawLabel, drawMarker, textPdf, textWidth } from "@mapmaker/core";
+import { COPYABLE, type Copyable, type Shape, copyFromMap, heightsFromState, mapTransform, routeStreet, streetWidthFor, STREET_KINDS } from "@mapmaker/core";
 import type { NoiseStore } from "./noiseStore.ts";
 import { PictureRefused, ProjectStore, plainLetters } from "./store.ts";
 import { PREFAB_DIR, PrefabExists, PrefabStore } from "./prefabs.ts";
@@ -1492,6 +1493,12 @@ export class Hub {
     return { change: res.seq, source: src.id, start: c.start, end: c.end, reversed: c.reversed, lengthKm: c.lengthKm, deepestM: c.deepestM, lowered: c.lowered };
   }
 
+  /** An area sent by an editor (map px), checked and held to the map, or null. */
+  private cleanArea(raw: unknown, doc: MapDoc): Shape | null {
+    const sel = cleanSelection({ kind: "area", shape: raw }, doc.meta.width, doc.meta.height);
+    return sel && sel.kind === "area" ? (sel.shape as Shape) : null;
+  }
+
   /**
    * Drain one lake (core terrainDrain.ts drainLakeAt, on the compute thread): at a point, or a named lake. An outlet is cut through its lowest rim (mode "outlet"), or it is
    * raised into a shallow bowl that holds no lake (mode "fill"); "auto" cuts unless that would go very deep or far. One edit that Undo takes back.
@@ -2085,6 +2092,72 @@ export class Hub {
           const line = { id: msg.id && /^m-[a-z0-9-]{4,40}$/.test(msg.id) ? msg.id : newFeatureId("m"), kind: msg.kind, points: r.points, ...(msg.name && { name: msg.name }) };
           const long = fmtDist(r.lengthKm, unitsFor(op.session.doc.meta, this.unitsPref)).replace(/\.\d+ /, " ");
           return op.session.execute({ op: "features", patch: { upsertLines: [line] }, label: `Add ${msg.kind}${msg.name ? ` ${msg.name}` : ""} (${long})` }, "user");
+        }
+        case "drain_lake": {
+          // (Check my map's fix and the Rivers tool's Drain it: the same as Claude's drain_lake)
+          const x = Number(msg.x), y = Number(msg.y);
+          if (!Number.isFinite(x) || !Number.isFinite(y)) throw new Error("Which lake? Point at it.");
+          await this.drainLake({ x, y, mode: msg.mode === "outlet" || msg.mode === "fill" ? msg.mode : "auto" }, "user");
+          return;
+        }
+        case "restore_area": {
+          const op = this.open;
+          if (!op) throw new Error("No project is open.");
+          const doc = op.session.doc, hf = doc.height;
+          if (!isWorld(doc)) throw new Error("Putting back an area's land is for world maps.");
+          const area = this.cleanArea(msg.area, doc);
+          if (!area) throw new Error("Select the area to put back first (the Select area tool).");
+          const name = String(msg.checkpoint ?? "").slice(0, 200);
+          const old = (await this.store.readCheckpoint(op.id, name))?.data;
+          if (!old) throw new Error(`There is no checkpoint "${name}".`);
+          if (old.length !== hf.data.length) throw new Error(`"${name}" was saved when the map was another size.`);
+          const r = heightsFromState(hf.data, old, hf.w, hf.h, area);
+          if (!r) throw new Error(`Nothing to put back: the land there is as it was in "${name}".`);
+          op.session.execute({ op: "patch_heights", rect: r.rect, data: r.data, label: `Put back the land of an area from "${name}"` }, "user");
+          return;
+        }
+        case "copy_from_map": {
+          const op = this.open;
+          if (!op) throw new Error("No project is open.");
+          const doc = op.session.doc;
+          if (!isWorld(doc)) throw new Error("Copying from another map is for world maps (Duplicate this map copies a battlemap or a settlement).");
+          const what = (Array.isArray(msg.what) ? msg.what : []).filter((w): w is Copyable => (COPYABLE as readonly string[]).includes(String(w)));
+          if (!what.length) throw new Error("Choose what to copy.");
+          const other = await this.peekMap(String(msg.map ?? ""));
+          const src = other.doc;
+          if (src.meta.id === doc.meta.id) throw new Error("That is this map.");
+          if (!isWorld(src)) throw new Error(`${src.meta.name} isn't a world map.`);
+          const maps = await this.linkedMaps();
+          const t = mapTransform(maps.get(doc.meta.id) ?? doc.meta, maps.get(src.meta.id) ?? src.meta, maps);
+          if (!t) throw new Error(`${src.meta.name} and ${doc.meta.name} don't lie over each other (not the same size, and neither was made from the other), so there is nowhere to copy to.`);
+          const area = msg.area ? this.cleanArea(msg.area, doc) : null;
+          if (msg.area && !area) throw new Error("The selected area isn't a shape that can be copied into.");
+          const c = copyFromMap(src, doc, t.f, what, area ?? undefined);
+          if (!c) throw new Error("Nothing to copy: nothing of those kinds is there, or the land is already the same.");
+          op.session.execute({
+            op: "patch_heights", rect: c.rect, data: c.data, ...(c.features && { features: c.features }), ...(c.meta && { meta: c.meta }),
+            label: `Copy ${what.map((w) => w.replace("_", " ")).join(", ")} from ${src.meta.name}${area ? " (the selected area)" : ""}`,
+          }, "user");
+          return;
+        }
+        case "route_street": {
+          // (the Street tool's Follow the land: the same router as Claude's route_street)
+          const op = this.open;
+          if (!op) throw new Error("No project is open.");
+          const doc = op.session.doc, spec = doc.meta.city;
+          if (!isCity(doc) || !spec) throw new Error("Streets that follow the land are for settlement maps.");
+          const pts = (Array.isArray(msg.points) ? msg.points : []).slice(0, 40).map((p) => [Number(p?.[0]), Number(p?.[1])] as [number, number]).filter(([x, y]) => Number.isFinite(x) && Number.isFinite(y));
+          if (pts.length < 2) throw new Error("A street needs a start and an end.");
+          const kind = (STREET_KINDS.find((k) => k.id === msg.kind)?.id ?? "street") as StreetKind;
+          const route = routeStreet(doc, pts, {});
+          if ("error" in route) throw new Error(route.error);
+          const id = typeof msg.id === "string" && /^t-[a-z0-9-]{4,40}$/.test(msg.id) ? msg.id : newFeatureId("t");
+          const bridge = msg.bridge === "stone" || msg.bridge === "wood" || msg.bridge === "none" ? msg.bridge : undefined;
+          const c = cleanStreet({ id, points: route.points, width: streetWidthFor(kind), kind, ...(bridge && { bridge }) }, spec);
+          if ("error" in c) throw new Error(c.error);
+          const long = route.length >= 1000 ? `${(route.length / 1000).toFixed(1)} km` : `${Math.round(route.length)} m`;
+          op.session.execute({ op: "features", patch: { upsertStreets: [c] }, label: `Add ${kind} following the land (${long})` }, "user");
+          return;
         }
         case "cmd":
           return this.session.execute(msg.cmd, "user", msg.label);

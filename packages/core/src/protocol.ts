@@ -22,7 +22,8 @@ export interface MapProblem {
   what: string;
   box?: { x0: number; y0: number; x1: number; y1: number };
   id?: string;
-  fix?: { label: string; patch: import("./features.ts").FeaturesPatch };
+  /** A safe fix, one undo step: a features patch, or a lake drained by its spot (map px; the hub's drain_lake). */
+  fix?: { label: string; patch?: import("./features.ts").FeaturesPatch; drain?: { x: number; y: number } };
 }
 import type { Selection } from "./selection.ts";
 import type { LevelsFile } from "./levels.ts";
@@ -107,7 +108,7 @@ export const EDIT_MESSAGES = new Set([
   "checkpoint_save", "checkpoint_restore", "carve_valleys", "draw_river", "route_line", "paint_cells", "city_water", "picture_palette", "sketch_import", "selection",
   "level_set", "level_add", "level_update", "level_remove", "ref_rename", "ref_remove", "read_picture", "read_picture_as", "ground_from_picture", "compare_trace",
   "create_city_here", "create_battle_here", "create_battle_from_city", "create_regional", "regional_refresh", "duplicate_project", "chat_send",
-  "prefab_save", "prefab_place", "generate",
+  "prefab_save", "prefab_place", "generate", "drain_lake", "restore_area", "copy_from_map", "route_street",
 ]);
 
 export type ClientMsg =
@@ -180,6 +181,14 @@ export type ClientMsg =
   | { t: "prefab_remove"; id: string }
   /** Lay a road or trail through waypoints (map px), found over the terrain. */
   | { t: "route_line"; kind: "road" | "trail"; points: [number, number][]; name?: string; id?: string }
+  /** Drain the lake at a spot (map px): an outlet through its lowest rim, or filled into a bowl (Check my map, the Rivers tool). */
+  | { t: "drain_lake"; x: number; y: number; mode?: "auto" | "outlet" | "fill" }
+  /** Put back the land of an area (map px) as it was in a checkpoint (the selection bar's Restore from). */
+  | { t: "restore_area"; checkpoint: string; area: import("./geom.ts").Shape }
+  /** Copy from another world map (its id) into the open one: what, and optionally only inside an area (the Other maps section). */
+  | { t: "copy_from_map"; map: string; what: string[]; area?: import("./geom.ts").Shape }
+  /** A settlement street routed over the land between the points (metres): the Street tool's Follow the land. */
+  | { t: "route_street"; points: [number, number][]; kind: string; bridge?: "auto" | "stone" | "wood" | "none"; id?: string }
   /** Turn a reference image into terrain (replaces the whole map; a checkpoint is saved first). */
   | { t: "sketch_import"; ref: string; params: SketchParams }
   /**

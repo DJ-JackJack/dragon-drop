@@ -7,6 +7,7 @@ import type { MapMeta, ProjectInfo } from "@mapmaker/core";
 import { ask } from "./dialogs.tsx";
 import { type CompareMode, compareCtl } from "./compare.ts";
 import { store } from "./store.ts";
+import { CopyFromMap } from "./MapActions.tsx";
 
 const kindWord = (k: string | undefined) => (k === "battle" ? "battlemap" : k === "city" ? "settlement map" : "map");
 
@@ -42,6 +43,7 @@ export function OtherMaps({ meta, projects }: { meta: MapMeta; projects: Project
           </select>
         </label>
       )}
+      {(!meta.kind || meta.kind === "world") && <CopyFromMap meta={meta} others={sorted} />}
     </section>
   );
 }

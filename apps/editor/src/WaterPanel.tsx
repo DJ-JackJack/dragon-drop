@@ -9,6 +9,7 @@ import { confirmBox } from "./dialogs.tsx";
 import { type AppState, store } from "./store.ts";
 import { type WaterPick, describeWater } from "./waterUi.ts";
 import { unitsNow } from "./units.tsx";
+import { DrainLakeButtons } from "./MapActions.tsx";
 
 export const RIVER_SIZE_NAMES: { id: RiverSize; label: string }[] = [
   { id: "stream", label: "Stream" }, { id: "river", label: "River" }, { id: "major", label: "Major river" }, { id: "great", label: "Great river" },
@@ -122,6 +123,7 @@ export function WaterNameBox({ pick, onClose, onNamed }: { pick: WaterPick; onCl
         <p className="muted" data-testid="water-facts">{describeWater(pick, unitsNow())}</p>
         <label>Name<input autoFocus value={name} maxLength={80} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => e.key === "Enter" && save()} data-testid="water-name-input" /></label>
         <p className="muted">The name is drawn along the river (or in the lake) and follows it when the land changes.</p>
+        {pick.kind === "lake" && <><p className="muted">Or, if this lake shouldn't be here:</p><DrainLakeButtons x={pick.x} y={pick.y} onDone={onClose} /></>}
         <div className="row end">
           <button onClick={onClose}>Cancel</button>
           <button className="primary" onClick={save} disabled={!name.trim()} data-testid="water-name-save">Name it</button>
@@ -144,6 +146,7 @@ export function WaterEditor({ w, water }: { w: WaterName; water: AppState["water
         {!n ? "Working out the rivers…" : !n.found ? `No ${w.kind} is at its spot now (the land or the rain changed). Name it again with the River tool, or remove the name.` : describeWater({ ...n, end: n.end === "elsewhere" ? "edge" : n.end })}
       </p>
       <p className="muted">Rivers and lakes come from the land and the rain: to change one, reshape the land, or draw a river with the Rivers tool (Add a river).</p>
+      {w.kind === "lake" && <DrainLakeButtons x={w.x} y={w.y} />}
     </>
   );
 }
