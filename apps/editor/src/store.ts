@@ -7,9 +7,10 @@ import {
   type ChangeEntry, type ChatItem, type ChatSettings, type CheckpointInfo, type ClaudeState, type ClientMsg, type Features, type LevelsFile, type MapMeta,
   type ProjectInfo, type Rect, type RefInfo, type Selection, type ServerMsg, type Usage, type PrefabInfo, type GenerateRequest, HeightField, type RiverPath, decodeFrame, decodeFrameHeader, emptyUsage, selectionShape,
   PICTURE_HEAD_BYTES, pictureKind, referencePictureProblem, type LakeShape, type MapLabel, type NamedWater, type RiverSize, EDIT_MESSAGES, IMAGE_HEAD_BYTES, imageSize,
-  type CompareResult, type Units, cleanUnits, DEFAULT_UNITS, distUnit, fmtHeight, fromKm, unitsFor, applyDerivedPatchPacked,
+  type CompareResult, type Units, cleanUnits, DEFAULT_UNITS, distUnit, fmtHeight, fromKm, unitsFor, applyDerivedPatchPacked, type CityWaterRequest,
 } from "@mapmaker/core";
 import { repaintNeeded } from "./metaDiff.ts";
+import { waterNote } from "./cityWaterUi.ts";
 
 export interface AppState {
   connected: boolean;
@@ -57,6 +58,8 @@ export interface AppState {
   water: { labels: MapLabel[]; named: NamedWater[]; lakes: LakeShape[] } | null;
   /** Valleys are being carved (the Carve valleys button waits). */
   carving: boolean;
+  /** A settlement's water is being worked out (the Water tool). */
+  waterBusy: boolean;
   /** The AI assistant's questions waiting for the DM's OK (tools risky.ts), oldest first, with when each arrived (AskBox.tsx). */
   asks: { id: string; via: "chat" | "mcp"; tool: string; text: string; waitMs: number; at: number; map?: string; note?: string; undoable?: boolean }[];
   /** "Allow all" is on: that assistant's risky changes that Undo can take back go ahead without asking until it finishes the request (or `until`). */
@@ -86,7 +89,7 @@ const initial: AppState = {
   connected: false, meta: null, projects: [], changes: [], earlierChanges: [], seq: 0, canUndo: false, canRedo: false, refs: [],
   chat: [], chatSettings: { model: "claude-opus-5-5", effort: "medium" }, chatBusy: false, usage: emptyUsage(),
   apiKeyConfigured: false, error: null, savedAt: 0, storedAt: 0, changedAt: 0, saveFailed: false, checkpoints: [], derivedVersion: 0, features: { places: [], labels: [] }, levels: null, claude: "unknown",
-  selection: null, selectionLock: false, lockPref: loadLockPref(), pictureNote: null, groundBusy: false, traceCompare: { busy: false, result: null, metric: "roofs", shown: false, at: 0 }, water: null, carving: false, asks: [], allowAll: null, unitsPref: loadUnitsPref(),
+  selection: null, selectionLock: false, lockPref: loadLockPref(), pictureNote: null, groundBusy: false, traceCompare: { busy: false, result: null, metric: "roofs", shown: false, at: 0 }, water: null, carving: false, waterBusy: false, asks: [], allowAll: null, unitsPref: loadUnitsPref(),
   prefabs: null, prefabsSkipped: [], prefabAsk: null, prefabSaved: null, generated: null, playerRect: null,
 };
 
@@ -204,6 +207,8 @@ class Store {
 
   /** A short note at the bottom of the window (it goes by itself). */
   note(text: string, ms = 5000) { this.set({ pictureNote: { text, busy: false, at: Date.now(), ms } }); }
+  /** Water that follows the settlement's land (the answer is `city_water_done`, or an error). */
+  cityWater(req: CityWaterRequest) { this.set({ waterBusy: true }); this.send({ t: "city_water", req }); }
   /** Colour the open settlement's ground from its trace picture (the answer is `ground_sampled`). */
   groundFromPicture() { this.set({ groundBusy: true }); this.send({ t: "ground_from_picture" }); }
   /** Measure the settlement against its trace picture (the answer is `trace_compared`), and what the overlay shows. */
@@ -442,6 +447,9 @@ class Store {
       case "trace_compared":
         this.set({ traceCompare: { ...this.state.traceCompare, busy: false, ...(m.result ? { result: m.result, error: undefined, shown: true, at: Date.now() } : { error: m.error ?? "It couldn't be measured." }) } });
         break;
+      case "city_water_done":
+        this.set({ waterBusy: false, pictureNote: { text: waterNote(m.report, unitsFor(this.state.meta, this.state.unitsPref)), busy: false, at: Date.now(), ms: 9000 } });
+        break;
       case "ground_sampled": {
         const names = Object.keys(m.colours ?? {});
         this.set({ groundBusy: false, ...(m.error ? { error: m.error } : { pictureNote: { text: `Coloured the ${names.join(", ")} from the trace picture. Undo takes it back.`, busy: false, at: Date.now(), ms: 7000 } }) });
@@ -535,7 +543,7 @@ class Store {
         break;
       }
       case "error":
-        this.set({ error: m.message, carving: false, ...(this.state.generated?.busy && { generated: { ...this.state.generated, busy: false } }) });
+        this.set({ error: m.message, carving: false, waterBusy: false, ...(this.state.generated?.busy && { generated: { ...this.state.generated, busy: false } }) });
         break;
     }
   }

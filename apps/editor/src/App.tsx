@@ -14,7 +14,7 @@ import { MapUnitsChoice, unitsNow, useUnitsPref } from "./units.tsx";
 import { AssetPanel } from "./AssetPanel.tsx";
 import { CityView } from "./CityView.tsx";
 import { CityInspector, CitySummary, CityToolBar } from "./CityPanels.tsx";
-import { CITY_TOOL_DEFS, CITY_TOOL_GROUPS, type CityUi, defaultCityUi } from "./cityUi.ts";
+import { CITY_TOOL_DEFS, CITY_TOOL_GROUPS, type CityUi, defaultCityUi, isLandBrush } from "./cityUi.ts";
 import { BATTLE_TOOLS, BATTLE_TOOL_GROUPS, BattleInspector, BattleKey, BattleSettings, BattleToolBar, BattleView, type BattleUi, defaultBattleUi } from "./Battle.tsx";
 import { ToolRail } from "./ToolRail.tsx";
 import { ObjectsList } from "./ObjectsList.tsx";
@@ -281,8 +281,13 @@ export function App() {
       if (store.getState().meta?.kind === "city") {
         const ct = CITY_TOOL_DEFS.find((x) => x.key.toLowerCase() === e.key.toLowerCase());
         if (ct) setCui((c) => ({ ...c, tool: ct.id }));
-        if (e.key === "[") setCui((c) => ({ ...c, brush: Math.max(1, Math.round(c.brush / 1.25)) }));
-        if (e.key === "]") setCui((c) => ({ ...c, brush: Math.min(60, Math.round(c.brush * 1.25 + 1)) }));
+        // [ and ]: the Land tool's brush when it is brushing, the Water tool's width, else the ground brush
+        if (e.key === "[" || e.key === "]") {
+          const up = e.key === "]", size = (v: number, min: number, max: number) => (up ? Math.min(max, Math.round(v * 1.25 + 1)) : Math.max(min, Math.round(v / 1.25)));
+          setCui((c) => (c.tool === "hills" && isLandBrush(c.landMode) ? { ...c, landBrush: size(c.landBrush, 2, 1000) }
+            : c.tool === "citywater" && c.waterMode !== "lake" ? { ...c, waterWidth: size(c.waterWidth, 1, 200) }
+            : { ...c, brush: size(c.brush, 1, 60) }));
+        }
         return;
       }
       if (store.getState().meta?.kind === "battle") {

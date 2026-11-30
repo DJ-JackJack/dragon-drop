@@ -5,11 +5,12 @@ import {
   BUILDING_KINDS, CITY_CLIMATES, CITY_LABEL_KINDS, MATERIALS, ROOF_BASE, ROOF_STYLES, ROOF_STYLE_NAMES, STREET_KINDS, TREE_SPECIES, WALL_KINDS, cityClimate, climatePreset, polygonArea, pointsBounds, type BuildingKind,
   type CityClimate, type CityLabelKind, type CityWallKind, type Features, type MapBuilding, type MapCityWall, type MapDistrict, type MapLabel, cityLabelKind, districtColour, pointInPolygon, polygonCentroid, type MapLandform, type MapMeta, type MapStreet, type MapTrees, type RoofStyle, type StreetKind, type TreeGroup, type TreeSpecies,
   cityWallPieces, wallPieces, wallSettings, cityRoute, LAND_STARTS, type LandStart, newSeed, startLand, withNameSize,
-  fmtLen, fmtLenArea, fromM, lenUnit, toM,
+  fmtLen, fmtLenArea, fromM, lenUnit, toM, LAND_BRUSHES,
 } from "@mapmaker/core";
 import { LABEL_SIZE_MIN, LABEL_SIZE_MAX, NameSizeSlider } from "./NameSize.tsx";
 import { GroundPanel } from "./GroundPanel.tsx";
-import { CITY_TOOL_DEFS, type CityUi, type LandMode, landName, removeSelected, selectedOf, sendCityFeatures } from "./cityUi.ts";
+import { CITY_TOOL_DEFS, type CityUi, type LandShape, isLandBrush, landName, removeSelected, selectedOf, sendCityFeatures } from "./cityUi.ts";
+import { WATER_MODES } from "./cityWaterUi.ts";
 import { MEASURE_HINT, cityLength, measureCtl, useMeasure } from "./measure.ts";
 import { GmOnlyBox } from "./GmOnly.tsx";
 import { MapUnitsChoice, unitsNow } from "./units.tsx";
@@ -35,7 +36,7 @@ const HINTS: Partial<Record<CityUi["tool"], string>> = {
   ground: "Drag to paint. [ and ] change the brush size.",
   select: "Click a building, street, wall or trees. Drag to move them, or drag on bare ground to select several. Delete removes; Q and E turn buildings.",
 };
-const LAND_MODES: { id: LandMode; name: string; hint: string }[] = [
+const LAND_MODES: { id: LandShape; name: string; hint: string }[] = [
   { id: "hill", name: "Hill", hint: "Click for a hill of the size set here, or drag out from its top to size it. Click a hill's top or edge to select it." },
   { id: "ridge", name: "Ridge", hint: "Click points along the crest; double-click or press Enter to finish." },
   { id: "valley", name: "Valley", hint: "Click points along the valley floor (where a river would run); double-click or press Enter to finish." },
@@ -66,7 +67,7 @@ export function CityToolBar({ ui, onUi }: { ui: CityUi; onUi: (p: Partial<CityUi
   const have = roofs.pools?.[ui.roof]?.length ?? 0;
   const ground = MATERIALS[ui.material];
   return (
-    <ToolBar tool={{ id: ui.tool, name: CITY_TOOL_DEFS.find((t) => t.id === ui.tool)?.label ?? ui.tool }} hint={ui.tool === "hills" ? LAND_MODES.find((m) => m.id === ui.landMode)?.hint : ui.tool === "trees" ? TREE_KINDS.find((k) => k.id === ui.treeKind)?.hint : ui.tool === "measure" ? MEASURE_HINT : HINTS[ui.tool]}>
+    <ToolBar tool={{ id: ui.tool, name: CITY_TOOL_DEFS.find((t) => t.id === ui.tool)?.label ?? ui.tool }} hint={ui.tool === "hills" ? [...LAND_BRUSHES, ...LAND_MODES].find((m) => m.id === ui.landMode)?.hint : ui.tool === "citywater" ? WATER_MODES.find((m) => m.id === ui.waterMode)?.hint : ui.tool === "trees" ? TREE_KINDS.find((k) => k.id === ui.treeKind)?.hint : ui.tool === "measure" ? MEASURE_HINT : HINTS[ui.tool]}>
       {ui.tool === "measure" && (
         <span className="measure-result" data-testid="measure-result">
           {walked ? <><b>{cityLength(walked.metres, unitsNow())}</b> · about {Math.max(1, Math.round(walked.walkMinutes))} minute{Math.round(walked.walkMinutes) > 1 ? "s" : ""} on foot</> : "Click to start measuring"}
@@ -157,9 +158,29 @@ export function CityToolBar({ ui, onUi }: { ui: CityUi; onUi: (p: Partial<CityUi
       )}
       {ui.tool === "hills" && (
         <>
-          <div className="seg" role="group" aria-label="What to make" data-testid="city-land-modes">
-            {LAND_MODES.map((m) => <button key={m.id} className={ui.landMode === m.id ? "on" : ""} onClick={() => onUi({ landMode: m.id })} data-testid={`city-land-${m.id}`}>{m.name}</button>)}
+          <div className="seg" role="group" aria-label="Brush the land" data-testid="city-land-brushes">
+            {LAND_BRUSHES.map((m) => <button key={m.id} className={ui.landMode === m.id ? "on" : ""} onClick={() => onUi({ landMode: m.id })} title={m.hint} data-testid={`city-land-${m.id}`}>{m.name}</button>)}
           </div>
+          <div className="seg" role="group" aria-label="Add a shape" data-testid="city-land-modes">
+            {LAND_MODES.map((m) => <button key={m.id} className={ui.landMode === m.id ? "on" : ""} onClick={() => onUi({ landMode: m.id })} title={m.hint} data-testid={`city-land-${m.id}`}>{m.name}</button>)}
+          </div>
+          {isLandBrush(ui.landMode) ? (
+            <>
+              <BrushSize label="Brush size" value={ui.landBrush} min={2} max={1000} step={1} show={(v) => Math.round(fromM(v * 2, unitsNow()))} unshow={(n) => toM(n, unitsNow()) / 2}
+                unit={`${lenUnit(unitsNow())} across`} testId="city-land-brush" title="How wide the brush is. [ and ] change it too." onChange={(v) => onUi({ landBrush: v })} />
+              {LAND_BRUSHES.find((b) => b.id === ui.landMode)?.metres ? (
+                <label className="slider" title={ui.landMode === "roughen" ? "How uneven: up to this much higher or lower" : "How much one pass of the brush raises or lowers the land under its middle"}>
+                  <span>Strength <b>{tidyLen(ui.landStrength)}</b> {lenUnit(unitsNow())}</span>
+                  <input type="range" min={0.2} max={20} step={0.1} value={ui.landStrength} onChange={(e) => onUi({ landStrength: Number(e.target.value) })} data-testid="city-land-strength" />
+                </label>
+              ) : (
+                <label className="slider" title="How strongly each pass works">
+                  <span>Strength <b>{Math.round(ui.landShare * 100)}</b>%</span>
+                  <input type="range" min={0.05} max={1} step={0.05} value={ui.landShare} onChange={(e) => onUi({ landShare: Number(e.target.value) })} data-testid="city-land-share" />
+                </label>
+              )}
+            </>
+          ) : <>
           <label className="slider">
             <span>{ui.landMode === "valley" || ui.landMode === "hollow" ? "Depth" : ui.landMode === "slope" ? "Rise" : "Height"} <b>{Math.round(fromM(ui.landHeight, unitsNow()))}</b> {lenUnit(unitsNow())}</span>
             <input type="range" min={1} max={80} step={1} value={ui.landHeight} onChange={(e) => onUi({ landHeight: Number(e.target.value) })} data-testid="city-land-height" />
@@ -168,6 +189,25 @@ export function CityToolBar({ ui, onUi }: { ui: CityUi; onUi: (p: Partial<CityUi
             <BrushSize label={ui.landMode === "hill" ? "Radius" : ui.landMode === "ridge" || ui.landMode === "valley" ? "Half its width" : "Soft edge"} value={ui.landSize} min={5} max={400} step={1}
               show={(v) => Math.round(fromM(v, unitsNow()))} unshow={(n) => toM(n, unitsNow())} unit={lenUnit(unitsNow())} testId="city-land-size" onChange={(v) => onUi({ landSize: v })} />
           )}
+          </>}
+        </>
+      )}
+      {ui.tool === "citywater" && (
+        <>
+          <div className="seg" role="group" aria-label="What water to make" data-testid="city-water-modes">
+            {WATER_MODES.map((m) => <button key={m.id} className={ui.waterMode === m.id ? "on" : ""} onClick={() => onUi({ waterMode: m.id })} title={m.hint} data-testid={`city-water-${m.id}`}>{m.name}</button>)}
+          </div>
+          {ui.waterMode !== "lake" && (
+            <BrushSize label="Width" value={ui.waterWidth} min={1} max={200} step={0.5} show={(v) => Math.round(fromM(v, unitsNow()))} unshow={(n) => toM(n, unitsNow())}
+              unit={lenUnit(unitsNow())} testId="city-water-width" title="How wide the water is (over 8 m it gets a deep middle). [ and ] change it too." onChange={(v) => onUi({ waterWidth: v })} />
+          )}
+          {ui.waterMode === "river" && (
+            <label className="slider" title="How far the river's bed is cut below its lowest bank">
+              <span>Bed cut <b>{tidyLen(ui.waterDepth)}</b> {lenUnit(unitsNow())}</span>
+              <input type="range" min={0.5} max={10} step={0.5} value={ui.waterDepth} onChange={(e) => onUi({ waterDepth: Number(e.target.value) })} data-testid="city-water-depth" />
+            </label>
+          )}
+          <WaterBusy />
         </>
       )}
       {ui.tool === "trees" && (
@@ -189,6 +229,18 @@ export function CityToolBar({ ui, onUi }: { ui: CityUi; onUi: (p: Partial<CityUi
       )}
     </ToolBar>
   );
+}
+
+/** A length in the map's units, to a tenth when it is small. */
+function tidyLen(m: number): string {
+  const v = fromM(m, unitsNow());
+  return v < 10 ? (Math.round(v * 10) / 10).toString() : Math.round(v).toString();
+}
+
+/** "Working out the water…" while the server does. */
+function WaterBusy() {
+  const busy = useSyncExternalStore(store.subscribe, () => store.getState().waterBusy);
+  return busy ? <span className="muted" data-testid="city-water-busy">Working out the water…</span> : null;
 }
 
 /** The city in numbers, for the Map panel (a city can have thousands of buildings, so they are counted here, never listed), and its land and climate. */

@@ -57,6 +57,7 @@ const P: Record<string, ReactNode> = {
   citybattle: <><rect x="4" y="4" width="16" height="16" /><path d="M4 12h16M12 4v16" /></>,
   citywall: <path d="M2 20V12h3v2h2v-2h3v2h2v-2h3v8M15 20V7h2v2h2V7h2v13M2 20h20" />,
   hills: <><path d="M2 18c3-7 6-9 9-4 2-5 6-6 11 4" /><path d="M6 18c1.5-2.5 3-3 4.5-1.5" /></>,
+  citywater: <><path d="M12 3c3 4 5 6.5 5 9a5 5 0 0 1-10 0c0-2.5 2-5 5-9z" /><path d="M3 20c2-1.5 4-1.5 6 0s4 1.5 6 0 4-1.5 6 0" /></>,
   trees: <><circle cx="9" cy="9" r="5" /><circle cx="16.5" cy="12" r="4" /><path d="M9 14v6M16.5 16v4" /></>,
   ground: <><path d="M5 12l7-7 7 7-6 6a2 2 0 0 1-3 0z" /><path d="M19 17c1 1.5 1.5 2.5 1.5 3.5a1.5 1.5 0 0 1-3 0c0-1 .8-2 1.5-3.5z" /></>,
 };

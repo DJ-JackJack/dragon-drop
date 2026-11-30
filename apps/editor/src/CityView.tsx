@@ -12,8 +12,9 @@ import {
   landAt, landGrid, landShade, newFeatureId, streetBridges, opaqueRowCount, pointInPolygon, pointsBounds, polygonCentroid, rectPolygon, roofTurn, snowCover, streetWidthFor, treeColour, treeCrowns,
   viewKeyAction, groundCellColours, groundLooks, groundTextures, gradientShade, textureDetail, type MapDoc, squareScore,
   fmtHeight, fmtLen, fmtTable, scaleLength,
+  LAND_BRUSHES, type LandBrush, type LandBrushMode, type LandGrid, type LandSculpt, LandSculptEdit, hasLand, landHeightAt, landShadeBox, landformGrid, primeLandGrid, sculptGeom, sculptKey, sculptOnGround,
 } from "@mapmaker/core";
-import { type CityUi, DEFAULT_HOUSE, cityViewBox, landName, removeSelected, selectedOf, sendCityFeatures } from "./cityUi.ts";
+import { type CityUi, DEFAULT_HOUSE, cityViewBox, isLandBrush, landName, removeSelected, selectedOf, sendCityFeatures } from "./cityUi.ts";
 import { assetUrl } from "./assetsApi.ts";
 import { loadRoofPools, roofAssetsStore, roofChoiceFor } from "./roofAssetsClient.ts";
 import { noShiftTextSelect } from "./noShiftSelect.ts";
@@ -45,13 +46,23 @@ interface Props { meta: MapMeta | null; features: Features; ui: CityUi; onUi: (p
 export interface CityPaintTarget { ctx: CanvasRenderingContext2D; v: View; W: number; H: number; names: boolean; contours: boolean; /** Leave out GM-only names (secrets.ts). */ players?: boolean; /** The names' size setting (1 when absent). */ labelScale?: number }
 
 type Drag = {
-  mode: "pan" | "trace" | "move" | "marquee" | "rect" | "brush" | "hill" | "slope" | "reader" | "battlebox";
+  mode: "pan" | "trace" | "move" | "marquee" | "rect" | "brush" | "sculpt" | "hill" | "slope" | "reader" | "battlebox";
   sx: number; sy: number; ox: number; oy: number;
   /** Where it started, in metres. */
   ax: number; ay: number;
   lastX: number; lastY: number;
   add?: boolean; base?: string[];
 };
+
+/** The Land tool's brush as its settings make it. */
+function landBrushOf(o: CityUi): LandBrush {
+  const metres = LAND_BRUSHES.find((b) => b.id === o.landMode)?.metres;
+  return { mode: o.landMode as LandBrushMode, radius: o.landBrush, strength: metres ? o.landStrength : o.landShare };
+}
+
+/** What the ground's colours and shading are worked out from: the land (landforms and brushing) and the settlement's climate and ground looks. */
+const groundKeyOf = (land: unknown, sculpt: LandSculpt | undefined, city: MapMeta["city"] | undefined) =>
+  `${JSON.stringify(land ?? [])}|${sculptKey(sculpt)}|${JSON.stringify(city?.climate ?? null)}|${JSON.stringify(city?.ground ?? null)}|${JSON.stringify(city?.groundLook ?? null)}`;
 
 const isTyping = (e: KeyboardEvent) => { const t = e.target as HTMLElement | null; return !!t && (t.tagName === "TEXTAREA" || t.tagName === "INPUT" || t.tagName === "SELECT" || t.isContentEditable); };
 const r2 = (n: number) => Math.round(n * 100) / 100;
@@ -102,6 +113,15 @@ export function CityView({ meta, features, ui, onUi, labelScale = 1 }: Props) {
   const treeDraft = useRef<Pt[] | null>(null);
   /** Corners of a district being clicked out (the District tool). */
   const districtDraft = useRef<Pt[] | null>(null);
+  /** Points of a river's course being clicked out (the Water tool). */
+  const waterDraft = useRef<Pt[] | null>(null);
+  /**
+   * Land being brushed (the Land tool's brushes, core cityLandSculpt.ts): the brushing being made, and the land's heights and shading kept up to date in the boxes brushed,
+   * so the picture follows the brush. Kept after letting go (`sent`: the brushing it will be) until the edit comes back.
+   */
+  const liveLand = useRef<{ edit: LandSculptEdit; grid: LandGrid; shade: Float32Array; form: Float32Array | null; start: LandSculpt | undefined; sent: string | null } | null>(null);
+  /** The ground key the picture already shows (after a brush stroke: its edit coming back needs no repaint). */
+  const skipGroundKey = useRef<string | null>(null);
   /** Points of a city wall being clicked out (the Wall tool). */
   const wallDraft = useRef<Pt[] | null>(null);
   /** Each wall's towers and gates, worked out once for the wall and the streets as they are. */
@@ -303,9 +323,9 @@ export function CityView({ meta, features, ui, onUi, labelScale = 1 }: Props) {
     if (x1 > x0 && y1 > y0) {
       const d = imgRef.current!.data;
       // the ground's colours (the climate's or the map's own) with each kind's gradient (core cityGroundLook.ts), shaded by the land (light from the top left)
-      const doc = { meta: m, height: hf, features: featRef.current } as unknown as MapDoc, land = landGrid({ meta: m, features: featRef.current });
+      const live = liveLand.current, doc = { meta: m, height: hf, features: featRef.current } as unknown as MapDoc, land = live?.grid ?? landGrid({ meta: m, features: featRef.current });
       const g = groundCellColours(doc, { x: x0, y: y0, w: x1 - x0, h: y1 - y0 });
-      const shade = land && land.w === W && land.h === H ? landShade(land) : null;
+      const shade = land && land.w === W && land.h === H ? (live?.shade ?? landShade(land)) : null;
       for (let y = y0; y < y1; y++) {
         for (let x = x0; x < x1; x++) {
           const k = (0.96 + 0.08 * (((Math.imul(x, 73856093) ^ Math.imul(y, 19349663)) >>> 0) % 256) / 255) * (shade ? shade[y * W + x] : 1); // (a little mottling)
@@ -569,7 +589,7 @@ export function CityView({ meta, features, ui, onUi, labelScale = 1 }: Props) {
 
   /** Contour lines: every interval faintly (once they are far enough apart to read), every fifth a little stronger; only those in view. */
   function drawContours(ctx: CanvasRenderingContext2D, v: View, W: number, H: number) {
-    const m = metaRef.current, g = m ? landGrid({ meta: m, features: featRef.current }) : null;
+    const m = metaRef.current, g = m && !liveLand.current ? landGrid({ meta: m, features: featRef.current }) : null; // (none while the land is being brushed: they come back with the edit)
     if (!g) return;
     const c = contourLines(g), vx0 = -v.ox / v.scale, vy0 = -v.oy / v.scale, vx1 = (W - v.ox) / v.scale, vy1 = (H - v.oy) / v.scale;
     const stroke = (segs: Float32Array, style: string, width: number) => {
@@ -918,6 +938,19 @@ export function CityView({ meta, features, ui, onUi, labelScale = 1 }: Props) {
       if (o.tool === "trees" && o.treeKind === "tree") {
         ctx.beginPath(); ctx.arc(p.x, p.y, Math.max(3, ((o.treeSize || 8) / 2) * v.scale), 0, Math.PI * 2); ctx.strokeStyle = "rgba(255,255,255,0.8)"; ctx.lineWidth = 1.2; ctx.stroke();
       }
+      if (o.tool === "citywater" && waterDraft.current?.length) {
+        const pts = waterDraft.current;
+        ctx.save(); ctx.lineCap = "round"; ctx.lineJoin = "round"; ctx.globalAlpha = 0.55; ctx.strokeStyle = "rgb(70, 120, 160)"; ctx.lineWidth = Math.max(2, o.waterWidth * v.scale);
+        ctx.beginPath(); [...pts, [m.x, m.y] as Pt].forEach(([x, y], i) => (i ? ctx.lineTo(px(x), py(y)) : ctx.moveTo(px(x), py(y)))); ctx.stroke(); ctx.restore();
+        line([...pts, [m.x, m.y]], false, GOLD, 1.2, [5, 4]);
+        for (const [x, y] of pts) { ctx.beginPath(); ctx.arc(px(x), py(y), 3.5, 0, Math.PI * 2); ctx.fillStyle = GOLD; ctx.fill(); }
+      }
+      if (o.tool === "hills" && isLandBrush(o.landMode)) {
+        const r = Math.max(2, o.landBrush * v.scale);
+        ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, Math.PI * 2); ctx.strokeStyle = "rgba(255,255,255,0.9)"; ctx.lineWidth = 1.5; ctx.stroke();
+        ctx.beginPath(); ctx.arc(p.x, p.y, r + 1.5, 0, Math.PI * 2); ctx.strokeStyle = "rgba(0,0,0,0.5)"; ctx.stroke();
+        ctx.beginPath(); ctx.arc(p.x, p.y, 2, 0, Math.PI * 2); ctx.fillStyle = "rgba(255,255,255,0.9)"; ctx.fill();
+      }
       if (o.tool === "ground") {
         const r = Math.max(2, o.brush * v.scale);
         ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, Math.PI * 2); ctx.strokeStyle = "rgba(255,255,255,0.9)"; ctx.lineWidth = 1.5; ctx.stroke();
@@ -1081,6 +1114,58 @@ export function CityView({ meta, features, ui, onUi, labelScale = 1 }: Props) {
     sendCityFeatures({ upsertLand: [c] }, `Add ${landName(c).toLowerCase()}`);
     onUiRef.current({ selected: [c.id] });
   }
+  /** Start brushing the land at a point (metres): a working copy of the brushing and of the land's heights and shading, updated as the brush moves. */
+  function startLandStroke(x: number, y: number) {
+    const m = metaRef.current, f = featRef.current, hf = store.heights;
+    if (!m?.city || !hf) return;
+    const spec = m.city, cur = landGrid({ meta: m, features: f }), W = hf.w, H = hf.h;
+    const grid: LandGrid = cur && cur.w === W && cur.h === H ? { ...cur, data: cur.data.slice() } : { w: W, h: H, cellM: spec.cellM, data: new Float32Array(W * H), min: 0, max: 0 };
+    const shade = cur && cur.w === W && cur.h === H ? landShade(cur).slice() : new Float32Array(W * H).fill(1);
+    const land = f.land, edit = new LandSculptEdit(sculptGeom(spec), f.landSculpt, (px, py) => landHeightAt(land, px, py));
+    liveLand.current = { edit, grid, shade, form: landformGrid(spec, land), start: f.landSculpt, sent: null };
+    edit.to(x, y, landBrushOf(uiRef.current));
+    applyLiveLand();
+  }
+  /** What the brush changed since last time: the land's heights and shading there worked out again, and that part of the picture painted. */
+  function applyLiveLand() {
+    const L = liveLand.current;
+    if (!L) return;
+    const d = L.edit.takeDirty();
+    if (!d) return;
+    const sg = L.edit.g, k = sg.k, gw = L.grid.w, gh = L.grid.h, data = L.grid.data;
+    const x0 = Math.max(0, (d.x0 - 2) * k), y0 = Math.max(0, (d.y0 - 2) * k), x1 = Math.min(gw, (d.x1 + 3) * k), y1 = Math.min(gh, (d.y1 + 3) * k);
+    for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) { const i = y * gw + x; data[i] = (L.form ? L.form[i] : 0) + sculptOnGround(L.edit.data, sg, x, y); }
+    landShadeBox(L.grid, L.shade, { x0: x0 - 1, y0: y0 - 1, x1: x1 + 1, y1: y1 + 1 });
+    paintGround({ x: x0 - 1, y: y0 - 1, w: x1 - x0 + 2, h: y1 - y0 + 2 });
+  }
+  /** Let go of the brush: the brushing sent as one edit (only the tiles it touched), and the land worked out while brushing handed to the cache, so nothing is worked out twice. */
+  function finishLandStroke() {
+    const L = liveLand.current, m = metaRef.current;
+    if (!L || !m?.city || L.sent !== null) return;
+    const brush = landBrushOf(uiRef.current);
+    L.edit.end(brush);
+    applyLiveLand();
+    if (!L.edit.changed) { liveLand.current = null; requestDraw(); return; }
+    const patch = L.edit.patch(), next = L.edit.result(L.start);
+    let min = Infinity, max = -Infinity;
+    for (const v of L.grid.data) { if (v < min) min = v; if (v > max) max = v; }
+    L.grid.min = min; L.grid.max = max;
+    const f = featRef.current;
+    primeLandGrid({ meta: m, features: { land: f.land, landSculpt: next } }, L.grid, L.shade);
+    L.sent = sculptKey(next);
+    skipGroundKey.current = groundKeyOf(f.land, next, m.city);
+    sendCityFeatures({ setLandSculpt: patch }, `${LAND_BRUSHES.find((b) => b.id === brush.mode)?.name ?? "Brush"} the land`);
+    // (should the edit never come back, the picture goes back to the map as it is)
+    window.setTimeout(() => { if (liveLand.current === L) { liveLand.current = null; skipGroundKey.current = null; paintGround(null); } }, 15000);
+  }
+  /** The Water tool's river, along the points clicked out. */
+  function finishWater() {
+    const pts = waterDraft.current, o = uiRef.current;
+    waterDraft.current = null;
+    requestDraw();
+    if (pts && pts.length >= 2) store.cityWater({ kind: "river", points: pts, width: o.waterWidth, depth: o.waterDepth });
+  }
+
   function finishLand() {
     const pts = landDraft.current, o = uiRef.current;
     landDraft.current = null;
@@ -1191,10 +1276,16 @@ export function CityView({ meta, features, ui, onUi, labelScale = 1 }: Props) {
   useEffect(() => focusBus.listen((b) => { const w = wrapRef.current; if (!w) return; viewRef.current = viewForBox(viewRef.current, b, w.clientWidth, w.clientHeight, 4, MIN_ZOOM); requestDraw(); }), [requestDraw]);
   useEffect(() => { if (meta && store.heights && fittedFor.current !== meta.id) paintGround(null); }, [meta, paintGround]);
   useEffect(() => { requestDraw(); }, [features, ui, meta, labelScale, compareView, requestDraw]);
-  useEffect(() => { outline.current = null; streetDraft.current = null; landDraft.current = null; treeDraft.current = null; wallDraft.current = null; districtDraft.current = null; requestDraw(); }, [ui.tool, ui.landMode, ui.treeKind, requestDraw]);
+  useEffect(() => { outline.current = null; streetDraft.current = null; landDraft.current = null; treeDraft.current = null; wallDraft.current = null; districtDraft.current = null; waterDraft.current = null; requestDraw(); }, [ui.tool, ui.landMode, ui.treeKind, ui.waterMode, requestDraw]);
   // the land or the climate changed: the ground's colours and shading with it
-  const groundKey = `${JSON.stringify(features.land ?? [])}|${JSON.stringify(meta?.city?.climate ?? null)}|${JSON.stringify(meta?.city?.ground ?? null)}|${JSON.stringify(meta?.city?.groundLook ?? null)}`;
-  useEffect(() => { if (metaRef.current?.city && store.heights && offRef.current) paintGround(null); }, [groundKey, paintGround]);
+  const groundKey = groundKeyOf(features.land, features.landSculpt, meta?.city);
+  useEffect(() => {
+    // a brush stroke's edit came back: the picture already shows it (its land was handed to the cache)
+    if (liveLand.current?.sent != null) liveLand.current = null;
+    if (groundKey === skipGroundKey.current) { skipGroundKey.current = null; requestDraw(); return; }
+    skipGroundKey.current = null;
+    if (metaRef.current?.city && store.heights && offRef.current) paintGround(null);
+  }, [groundKey, paintGround, requestDraw]);
 
   useEffect(() => {
     const ro = new ResizeObserver(() => { const w = wrapRef.current; if (w) keeper.resized(w.clientWidth, w.clientHeight); requestDraw(); });
@@ -1210,9 +1301,9 @@ export function CityView({ meta, features, ui, onUi, labelScale = 1 }: Props) {
       const o = uiRef.current;
       // the ruler: Enter finishes the route, Escape clears it, Backspace takes back the last point
       if (o.tool === "measure" && measureCtl.key(e)) { e.preventDefault(); requestDraw(); return; }
-      const draft = o.tool === "outline" ? outline : o.tool === "street" ? streetDraft : o.tool === "hills" ? landDraft : o.tool === "trees" ? treeDraft : o.tool === "citywall" ? wallDraft : o.tool === "district" ? districtDraft : null;
+      const draft = o.tool === "outline" ? outline : o.tool === "street" ? streetDraft : o.tool === "hills" ? landDraft : o.tool === "trees" ? treeDraft : o.tool === "citywall" ? wallDraft : o.tool === "district" ? districtDraft : o.tool === "citywater" ? waterDraft : null;
       if (draft?.current) {
-        if (e.key === "Enter") (o.tool === "outline" ? finishOutline : o.tool === "street" ? finishStreet : o.tool === "hills" ? finishLand : o.tool === "citywall" ? () => finishWall(false) : o.tool === "district" ? () => void finishDistrict() : finishTrees)();
+        if (e.key === "Enter") (o.tool === "outline" ? finishOutline : o.tool === "street" ? finishStreet : o.tool === "hills" ? finishLand : o.tool === "citywall" ? () => finishWall(false) : o.tool === "district" ? () => void finishDistrict() : o.tool === "citywater" ? finishWater : finishTrees)();
         else if (e.key === "Escape") draft.current = null;
         else if (e.key === "Backspace" || e.key === "Delete") { draft.current.pop(); if (!draft.current.length) draft.current = null; }
         else return;
@@ -1319,6 +1410,20 @@ export function CityView({ meta, features, ui, onUi, labelScale = 1 }: Props) {
       requestDraw();
       return;
     }
+    if (o.tool === "hills" && isLandBrush(o.landMode)) {
+      startLandStroke(q.x, q.y);
+      drag.current = { mode: "sculpt", ...base };
+      return;
+    }
+    if (o.tool === "citywater") {
+      if (store.getState().waterBusy) return;
+      if (o.waterMode === "lake") { store.cityWater({ kind: "lake", x: q.x, y: q.y }); return; }
+      if (o.waterMode === "spring") { store.cityWater({ kind: "spring", x: q.x, y: q.y, width: o.waterWidth }); return; }
+      const pts = waterDraft.current ?? [];
+      if (dbl && pts.length >= 2) finishWater(); else waterDraft.current = dbl ? pts : [...pts, [q.x, q.y]];
+      requestDraw();
+      return;
+    }
     if (o.tool === "hills") {
       // a landform's mark selects it (and dragging moves it); anywhere else makes a new one
       const hit = landDraft.current ? null : hitLand(q.x, q.y);
@@ -1357,7 +1462,7 @@ export function CityView({ meta, features, ui, onUi, labelScale = 1 }: Props) {
     const q = toM(p.x, p.y), m = metaRef.current, hf = store.heights;
     if (m?.city && hf && q.x >= 0 && q.y >= 0 && q.x < m.city.widthM && q.y < m.city.heightM) {
       const id = Math.round(hf.data[Math.floor(q.y / m.city.cellM) * hf.w + Math.floor(q.x / m.city.cellM)]);
-      const f = featRef.current, at = (f.land?.length || m.city.elevation) ? landAt({ meta: m, features: f }, q.x, q.y) : null;
+      const f = featRef.current, at = (hasLand({ meta: m, features: f }) || m.city.elevation) ? landAt({ meta: m, features: f }, q.x, q.y) : null;
       setHover({ x: q.x, y: q.y, ground: MATERIALS[id]?.name ?? "", land: at ? `${fmtHeight(at.height, unitsNow())} above the sea${at.slope >= 0.5 ? `, ${Math.round(at.slope)}% slope` : ""}` : "" });
     } else setHover(null);
     const d = drag.current;
@@ -1366,6 +1471,7 @@ export function CityView({ meta, features, ui, onUi, labelScale = 1 }: Props) {
     if (uiRef.current.tool === "measure" && !d) { measureCtl.move(q); requestDraw(); }
     if (d?.mode === "pan") viewRef.current = { ...viewRef.current, ox: d.ox + p.x - d.sx, oy: d.oy + p.y - d.sy };
     else if (d?.mode === "move" && moving.current) { if (Math.hypot(p.x - d.sx, p.y - d.sy) > 4 || moving.current.dx || moving.current.dy) moving.current = { ...moving.current, dx: q.x - d.ax, dy: q.y - d.ay }; }
+    else if (d?.mode === "sculpt") { liveLand.current?.edit.to(q.x, q.y, landBrushOf(uiRef.current)); applyLiveLand(); }
     else if (d?.mode === "brush") {
       if (Math.hypot(q.x - d.lastX, q.y - d.lastY) >= Math.max(0.5, uiRef.current.brush / 3)) { paintStroke([[d.lastX, d.lastY], [q.x, q.y]]); d.lastX = q.x; d.lastY = q.y; }
     }
@@ -1378,6 +1484,7 @@ export function CityView({ meta, features, ui, onUi, labelScale = 1 }: Props) {
     if (d?.mode === "trace") { traceCtl.up(); return; }
     if (d?.mode === "reader") { readerCtl.dragEnd(); requestDraw(); return; }
     if (d?.mode === "brush") store.send({ t: "txn_end" });
+    if (d?.mode === "sculpt") finishLandStroke();
     if (d?.mode === "move") {
       const mv = moving.current;
       moving.current = null;
@@ -1425,7 +1532,7 @@ export function CityView({ meta, features, ui, onUi, labelScale = 1 }: Props) {
 
   const tool = ui.tool;
   const cursor = reading ? "crosshair" : traceMode === "move" && features.trace ? "move" : traceMode && features.trace ? "crosshair"
-    : spaceDown || tool === "pan" ? (drag.current?.mode === "pan" ? "grabbing" : "grab") : tool === "select" ? "default" : tool === "ground" ? "none" : "crosshair";
+    : spaceDown || tool === "pan" ? (drag.current?.mode === "pan" ? "grabbing" : "grab") : tool === "select" ? "default" : tool === "ground" || (tool === "hills" && isLandBrush(ui.landMode)) ? "none" : "crosshair";
   const spec = meta?.city;
   const counts = `${(features.buildings ?? []).length.toLocaleString()} buildings · ${(features.streets ?? []).length.toLocaleString()} streets`;
   return (

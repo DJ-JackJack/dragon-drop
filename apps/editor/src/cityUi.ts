@@ -1,11 +1,17 @@
 /** The city map's tools, their keys and the editor's own settings for them (nothing here is saved with the map). One list: the toolbar, the key handler and the shortcut sheet read it. */
-import type { BuildingKind, CityLabelKind, CityWallKind, Features, FeaturesPatch, MapBuilding, MapCityWall, MapDistrict, MapLabel, MapLandform, MapStreet, MapTrees, RoofStyle, StreetKind, TreeGroup, TreeSpecies } from "@mapmaker/core";
+import type { BuildingKind, CityLabelKind, CityWallKind, Features, FeaturesPatch, LandBrushMode, MapBuilding, MapCityWall, MapDistrict, MapLabel, MapLandform, MapStreet, MapTrees, RoofStyle, StreetKind, TreeGroup, TreeSpecies } from "@mapmaker/core";
 import { store } from "./store.ts";
 
-export type CityTool = "pan" | "select" | "measure" | "building" | "outline" | "street" | "citywall" | "ground" | "hills" | "trees" | "citylabel" | "district" | "citybattle";
+export type CityTool = "pan" | "select" | "measure" | "building" | "outline" | "street" | "citywall" | "ground" | "hills" | "citywater" | "trees" | "citylabel" | "district" | "citybattle";
 
-/** What the Land tool makes: a hill (a click, or a drag for its size), a ridge or valley (points along it), a plateau or hollow (an outline), a slope (a drag from low to high). */
-export type LandMode = "hill" | "ridge" | "valley" | "plateau" | "hollow" | "slope";
+/** The Land tool's shapes: a hill (a click, or a drag for its size), a ridge or valley (points along it), a plateau or hollow (an outline), a slope (a drag from low to high). */
+export type LandShape = "hill" | "ridge" | "valley" | "plateau" | "hollow" | "slope";
+/** What the Land tool does: brush the land (core cityLandSculpt.ts) or make a shape. */
+export type LandMode = LandBrushMode | LandShape;
+const BRUSHES = new Set<string>(["raise", "lower", "smooth", "flatten", "roughen", "restore"]);
+export const isLandBrush = (m: LandMode): m is LandBrushMode => BRUSHES.has(m);
+/** What the Water tool does: fill a hollow (a click), start a spring (a click), or a river along a course (points). */
+export type WaterMode = "lake" | "spring" | "river";
 
 /** The part of the settlement on screen, in metres (kept by CityView as it draws; the trace bar's How close? can measure just that). */
 export const cityViewBox: { current: { x0: number; y0: number; x1: number; y1: number } | null } = { current: null };
@@ -35,6 +41,14 @@ export interface CityUi {
   landMode: LandMode;
   landHeight: number;
   landSize: number;
+  /** The Land tool's brushes: radius (metres), strength in metres (raise, lower, roughen) and as a share (smooth, flatten, restore). */
+  landBrush: number;
+  landStrength: number;
+  landShare: number;
+  /** The Water tool: what it makes, and a river's or stream's width and how deep a river's bed is cut (metres). */
+  waterMode: WaterMode;
+  waterWidth: number;
+  waterDepth: number;
   /** The Trees tool: what it plants, the crown size (metres, 0 for the usual) and the kind of tree ("" for the climate's mix). */
   treeKind: TreeGroup;
   treeSize: number;
@@ -53,7 +67,7 @@ export interface CityUi {
 
 export const defaultCityUi: CityUi = {
   tool: "pan", selected: [], roof: "slate", roofSource: "assets", roofPick: null, kind: "house", angle: 0, streetKind: "street", streetBridge: "auto", material: 4, brush: 6,
-  landMode: "hill", landHeight: 15, landSize: 80, treeKind: "wood", treeSize: 0, treeSpecies: "", wallKind: "stone", wallTowers: 40, labelKind: "district", labelSize: 1, contours: true, names: true,
+  landMode: "raise", landHeight: 15, landSize: 80, landBrush: 30, landStrength: 2, landShare: 0.6, waterMode: "lake", waterWidth: 8, waterDepth: 1.5, treeKind: "wood", treeSize: 0, treeSpecies: "", wallKind: "stone", wallTowers: 40, labelKind: "district", labelSize: 1, contours: true, names: true,
 };
 
 export const CITY_TOOL_GROUPS: { name: string; tools: { id: CityTool; label: string; key: string; tip: string }[] }[] = [
@@ -70,7 +84,8 @@ export const CITY_TOOL_GROUPS: { name: string; tools: { id: CityTool; label: str
   ] },
   { name: "Land", tools: [
     { id: "ground", label: "Paint ground", key: "P", tip: "Paint water, grass, cobbles and the like. [ and ] change the brush size" },
-    { id: "hills", label: "Land", key: "L", tip: "Shape the land: hills, ridges, valleys, plateaus and slopes. Click one to select it" },
+    { id: "hills", label: "Land", key: "L", tip: "Shape the land: brush it (raise, lower, smooth, flatten, roughen, restore), or add hills, ridges, valleys, plateaus and slopes. [ and ] change the brush size" },
+    { id: "citywater", label: "Water", key: "I", tip: "Water that follows the land: fill a hollow, start a spring that finds its way downhill, or draw a river that cuts its own bed" },
     { id: "trees", label: "Trees", key: "T", tip: "Plant woods, orchards, scattered trees, rows and single trees; their kind follows the climate" },
   ] },
   { name: "More", tools: [

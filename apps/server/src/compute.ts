@@ -9,6 +9,7 @@ import {
   type CarveOptions, type CarveResult, type RiverPath, carveValleys, type DrainLakeResult, drainLakeAt,
   type GenerateRequest, type GeneratedLevel, type GeneratedVillage, runGenerator, inkSymbols, renderInk,
   type GroundPlanes, type Rect, groundPaintPlanes, groundPlanesBox, derivedChanges, derivedPlaneCount,
+  type CityWaterRequest, type CityWaterResult, cityWater,
 } from "@mapmaker/core";
 import { type ReadResult, type ReaderOptions, type RGBAImage, type StreetReadOptions, type WaterReadOptions, readBuildings, readStreets, readWater, renderCity, sampleGroundColours, type CompareOptions, type CompareResult, compareHeatMap, compareToTrace } from "@mapmaker/core";
 
@@ -50,6 +51,8 @@ export interface MapCompute {
   generate(doc: MapDoc, r: GenerateRequest): Promise<GeneratedLevel | GeneratedVillage | { error: string }>;
   /** One lake drained (core terrainDrain.ts drainLakeAt): the new heights of the whole map and what was done; the map itself is not changed. */
   drain(doc: MapDoc, x: number, y: number, opts: { mode?: "auto" | "outlet" | "fill"; maxCutM?: number }): Promise<DrainLakeResult & { heights: Float32Array }>;
+  /** Water that follows a settlement's land (core cityWater.ts): the cells to paint and the brushing to change; the map itself is not changed. */
+  cityWater(doc: MapDoc, req: CityWaterRequest): Promise<CityWaterResult | { error: string }>;
   /** An asset pack's picture made ready to draw (a floor or roof tile, an object at a scale: core shrinkPicture); null when it can't be read. */
   shrinkPicture(bytes: Uint8Array, job: ShrinkJob): Promise<ShrunkPicture | null>;
   /** A small PNG of a picture, at most `max` px a side, and the picture's own size (the asset library's thumbnails); null when it can't be read. */
@@ -112,6 +115,7 @@ export type Job =
   | { op: "carve"; W: number; H: number; heights: Float32Array; meta: MapMeta; rivers: RiverPath[]; opts: CarveOptions }
   | { op: "generate"; W: number; H: number; heights: Float32Array; meta: MapMeta; features: Features; req: GenerateRequest }
   | { op: "drain"; W: number; H: number; heights: Float32Array; meta: MapMeta; x: number; y: number; opts: { mode?: "auto" | "outlet" | "fill"; maxCutM?: number } }
+  | { op: "city_water"; heights: Float32Array; meta: MapMeta; features: Pick<Features, "land" | "landSculpt">; req: CityWaterRequest }
   | { op: "decode"; bytes: Uint8Array }
   | { op: "thumb"; bytes: Uint8Array; max: number }
   | { op: "shrink"; bytes: Uint8Array; job: ShrinkJob }
@@ -168,7 +172,7 @@ export class JobRunner {
     return this.climate!;
   }
 
-  run(job: Job): Derived | { planes: GroundPlanes; box: Rect | null } | Uint8ClampedArray | Float32Array | ReadResult | ReadAnswer | RGBAImage | CarveResult | (DrainLakeResult & { heights: Float32Array }) | PreparedReference | Thumbnail | ShrunkPicture | PictureKindHint | GeneratedLevel | GeneratedVillage | { error: string } | null {
+  run(job: Job): Derived | { planes: GroundPlanes; box: Rect | null } | Uint8ClampedArray | Float32Array | ReadResult | ReadAnswer | RGBAImage | CarveResult | (DrainLakeResult & { heights: Float32Array }) | PreparedReference | Thumbnail | ShrunkPicture | PictureKindHint | GeneratedLevel | GeneratedVillage | CityWaterResult | { error: string } | null {
     if (job.op === "decode") return decodeImage(job.bytes);
     if (job.op === "ground_planes") {
       const planes = groundPaintPlanes({ meta: job.meta, features: { places: [], labels: [], ...(job.groundCells && { groundCells: job.groundCells }) } });
@@ -181,6 +185,7 @@ export class JobRunner {
     if (job.op === "carve") return carveValleys(job.heights, job.W, job.H, job.meta.seaLevel, job.rivers, job.opts);
     if (job.op === "generate") return runGenerator({ meta: job.meta, height: new HeightField(job.W, job.H, job.heights), features: job.features }, job.req);
     if (job.op === "drain") { const h = job.heights.slice(); return { ...drainLakeAt(h, job.W, job.H, job.meta.seaLevel, job.x, job.y, job.opts), heights: h }; }
+    if (job.op === "city_water") return cityWater({ meta: job.meta, features: job.features, ground: job.heights }, job.req);
     if (job.op === "city") {
       const tiles = job.roofTiles;
       return renderCity({ meta: job.meta, height: new HeightField(job.W, job.H, job.heights), features: job.features }, { maxSize: job.maxSize, ...(tiles && { tileFor: (a: string) => tiles[a] ?? null }) }).img;
@@ -248,6 +253,11 @@ const regionsOf = (doc: MapDoc) => (doc.features?.regions?.length ? structuredCl
 /** The ground painted by hand (core groundPaint.ts): worked out with the climate. */
 const groundOf = (doc: MapDoc) => (doc.features?.groundCells ? structuredClone(doc.features.groundCells) : undefined);
 const inflowsOf = (doc: MapDoc) => { const r = resolveRiverSources(doc.features); return r.length ? r : undefined; };
+/** A settlement's water job: its ground cells, settings and land (taken before any await). */
+const cityWaterJob = (doc: MapDoc, req: CityWaterRequest): Job => ({
+  op: "city_water", heights: new Float32Array(doc.height.data), meta: structuredClone(doc.meta), req: structuredClone(req),
+  features: { ...(doc.features?.land && { land: structuredClone(doc.features.land) }), ...(doc.features?.landSculpt && { landSculpt: structuredClone(doc.features.landSculpt) }) },
+});
 
 /** Same thread (tests, tools). */
 export class InlineCompute implements MapCompute {
@@ -289,6 +299,10 @@ export class InlineCompute implements MapCompute {
 
   async drain(doc: MapDoc, x: number, y: number, opts: { mode?: "auto" | "outlet" | "fill"; maxCutM?: number }) {
     return this.runner.run({ op: "drain", ...snapshot(doc), x, y, opts }) as DrainLakeResult & { heights: Float32Array };
+  }
+
+  async cityWater(doc: MapDoc, req: CityWaterRequest) {
+    return this.runner.run(cityWaterJob(doc, req)) as CityWaterResult | { error: string };
   }
   async decodePicture(bytes: Uint8Array): Promise<RGBAImage | null> {
     return decodeImage(bytes);
@@ -451,6 +465,12 @@ export class WorkerCompute implements MapCompute {
   readPictureAs(key: string, bytes: Uint8Array, job: ReadJob): Promise<ReadAnswer> {
     if (this.painter.dead) return this.inline.readPictureAs(key, bytes, job);
     return this.painter.call<ReadAnswer>({ op: "read_as", key, bytes, job }, [bytes.buffer as ArrayBuffer]);
+  }
+
+  cityWater(doc: MapDoc, req: CityWaterRequest): Promise<CityWaterResult | { error: string }> {
+    if (this.painter.dead) return this.inline.cityWater(doc, req);
+    const job = cityWaterJob(doc, req) as { heights: Float32Array };
+    return this.painter.call<CityWaterResult | { error: string }>(job as Job, [job.heights.buffer as ArrayBuffer]);
   }
 
   drain(doc: MapDoc, x: number, y: number, opts: { mode?: "auto" | "outlet" | "fill"; maxCutM?: number }): Promise<DrainLakeResult & { heights: Float32Array }> {

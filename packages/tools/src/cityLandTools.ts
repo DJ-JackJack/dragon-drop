@@ -5,7 +5,7 @@
 import { z } from "zod";
 import {
   CITY_CLIMATES, type MapLandform, type MapTrees, STEEP_PERCENT, TREE_GROUPS, TREE_SPECIES, citySpec, cityClimate, cleanClimate, cleanLandform, cleanTrees, climatePreset,
-  climateTrees, isCity, landAt, landGrid, newFeatureId, pointsBounds, snowCover, cleanGroundColours, GROUND_COLOUR_MATERIALS, groundMaterialId, cleanGroundLook, GROUND_PATTERNS, type GroundLook, groundTileMetres,
+  climateTrees, isCity, landAt, landGrid, newFeatureId, LandSculptEdit, landHeightAt, sculptGeom, sculptHeights, type LandBrushMode, pointsBounds, snowCover, cleanGroundColours, GROUND_COLOUR_MATERIALS, groundMaterialId, cleanGroundLook, GROUND_PATTERNS, type GroundLook, groundTileMetres,
 } from "@mapmaker/core";
 import type { ToolContext, ToolResult } from "./tools.ts";
 import { define, fail, json } from "./toolKit.ts";
@@ -26,6 +26,7 @@ export function landSummary(ctx: ToolContext) {
     elevation_m: base,
     climate: { ...(preset ? { preset } : {}), temperature: climate.temperature, moisture: climate.moisture, ...(snowCover(climate) > 0 && { snow: `${Math.round(snowCover(climate) * 100)}% of open ground` }), trees_grow: climateTrees(climate).map(([s, w]) => `${s} ${Math.round(w * 100)}%`).join(", ") },
     landforms: (featuresOf(ctx).land ?? []).length, tree_groups: (featuresOf(ctx).trees ?? []).length,
+    brushed: sculptHeights(featuresOf(ctx).landSculpt, sculptGeom(sp)) ? "yes (sculpt_land)" : "no",
     ...(sp.ground && Object.keys(sp.ground).length && { own_ground_colours: sp.ground }),
     ...(sp.groundLook && Object.keys(sp.groundLook).length && { ground_looks: sp.groundLook }),
   };
@@ -38,7 +39,7 @@ export function landSummary(ctx: ToolContext) {
     }
     out.height_range_m = [round(base + g.min), round(base + g.max)];
     out.too_steep_to_build_percent = n ? Math.round((steep / n) * 100) : 0;
-  } else out.land = "flat (no landforms yet)";
+  } else out.land = "flat (no landforms or brushing yet)";
   return out;
 }
 
@@ -92,6 +93,72 @@ export const CITY_LAND_TOOLS = [
       if (!added.length) return fail(`Nothing added. ${skipped.join("; ")}`);
       const r = ctx.execute({ op: "features", patch: { upsertLand: added } }, added.length === 1 ? `Add ${describeLand(added[0]).kind}` : `Shape the land (${added.length})`);
       return json({ change: r.seq, added: added.map(describeLand), ...(skipped.length && { skipped }), land: landSummary(ctx) });
+    },
+  }),
+
+  define({
+    name: "sculpt_land",
+    description:
+      "Brush the settlement's land like the DM's Land brushes, along a stroke of points in metres (one edit, one undo step): raise or lower it, smooth it, flatten it to a level (a terrace, a square, a building platform), " +
+      "roughen it (broken ground, rocks, dunes) or restore it (take the brushing away, back to the landforms). The brushing adds to the landforms (shape_land) and everything follows it: shading, contours, " +
+      "land_at, the street router and the planner. Use landforms for the big shapes and this to work them by hand: a cutting for a road, a moat's bank, a quarry, the edge of a cliff, a smoothed step.",
+    schema: z.object({
+      mode: z.enum(["raise", "lower", "smooth", "flatten", "roughen", "restore"]),
+      points: z.array(Pt).min(1).max(500).describe("Where the brush goes, metres, as one stroke (a single point: one dab there, the full strength)"),
+      radius: z.number().min(1).max(3000).describe("The brush's radius, metres"),
+      strength: z.number().min(0).max(100).optional().describe("raise, lower, roughen: metres one pass adds or takes away under the brush's middle (default 3). smooth, flatten, restore: 0 to 1, how strongly (default 0.6)"),
+      height_m: z.number().min(-12000).max(12000).optional().describe("flatten only: the level, metres above the sea (default: the height where the stroke starts)"),
+      passes: z.number().int().min(1).max(10).optional().describe("Go over the stroke this many times (default 1)"),
+    }),
+    async run(ctx, i) {
+      const bad = needCity(ctx); if (bad) return bad;
+      const doc = ctx.session().doc, sp = citySpec(doc), f = featuresOf(ctx), metres = i.mode === "raise" || i.mode === "lower" || i.mode === "roughen";
+      const strength = i.strength === undefined ? (metres ? 3 : 0.6) : metres ? i.strength : Math.min(1, i.strength);
+      const edit = new LandSculptEdit(sculptGeom(sp), f.landSculpt, (x, y) => landHeightAt(f.land, x, y));
+      const brush = { mode: i.mode as LandBrushMode, radius: i.radius, strength, ...(i.height_m !== undefined && { target: i.height_m - (sp.elevation ?? 0) }) };
+      for (let k = 0; k < (i.passes ?? 1); k++) edit.stroke(i.points, brush);
+      if (!edit.changed) return fail(`The brush didn't reach the map: the points are metres from its top-left corner, inside ${sp.widthM} x ${sp.heightM}.`);
+      const what = { raise: "Raise", lower: "Lower", smooth: "Smooth", flatten: "Flatten", roughen: "Roughen", restore: "Restore" }[i.mode];
+      const r = ctx.execute({ op: "features", patch: { setLandSculpt: edit.patch() } }, `${what} the land`);
+      const ends = [i.points[0], i.points[i.points.length - 1]].map(([x, y]) => ({ at: [x, y], ...landAt(ctx.session().doc, x, y) }));
+      return json({ change: r.seq, now: ends, land: landSummary(ctx) });
+    },
+  }),
+
+  define({
+    name: "fill_hollow",
+    description:
+      "Fill a hollow of the settlement's land with water (a pond, a lake, a flooded quarry, a moat's low ground): the water rises from the point until it reaches the hollow's lowest rim, " +
+      "other water or the map's edge, and every ground cell under that level becomes shallow or deep water (one edit). The point must be in a hollow: lower the land first if it isn't (sculpt_land lower, or a hollow landform).",
+    schema: z.object({ x: z.number().describe("Metres from the left"), y: z.number().describe("Metres from the top"), level_m: z.number().min(-12000).max(12000).optional().describe("Fill only up to this height (metres above the sea), lower than the rim") }),
+    async run(ctx, i) {
+      const bad = needCity(ctx); if (bad) return bad;
+      if (!ctx.cityWater) return fail("Filling hollows needs Dragon Drop's own server.");
+      const r = await ctx.cityWater({ kind: "lake", x: i.x, y: i.y, ...(i.level_m !== undefined && { level: i.level_m }) });
+      return json({ change: r.change, ...r.report });
+    },
+  }),
+
+  define({
+    name: "add_city_river",
+    description:
+      "Water that runs with the settlement's land (one edit). With points: a river along that course, its bed cut into the land so it always falls and holds across a slope (a course drawn uphill is turned round), " +
+      "then the water painted along it. With spring: a stream from that spot, always downhill, filling the dips it meets into ponds and carrying on from where they spill, until it meets water or the map's edge. " +
+      "Bridges appear by themselves where streets cross it. Shape the land first; afterwards add_streets and line_streets keep off the water.",
+    schema: z.object({
+      points: z.array(Pt).min(2).max(2000).optional().describe("The river's course, metres, from where it comes in to where it goes out"),
+      spring: z.object({ x: z.number(), y: z.number() }).optional().describe("Instead of points: where a stream starts; it finds its own way down"),
+      width_m: z.number().min(0.5).max(500).optional().describe("Metres across (default 8 for a river, 3 for a stream from a spring). Over 8 m it gets a deep middle"),
+      depth_m: z.number().min(0.3).max(50).optional().describe("A river along points: how far its bed is cut below the lowest bank, metres (default 1.5)"),
+    }),
+    async run(ctx, i) {
+      const bad = needCity(ctx); if (bad) return bad;
+      if (!ctx.cityWater) return fail("Rivers that follow the land need Dragon Drop's own server.");
+      if (!!i.points === !!i.spring) return fail("Give either points (the river's course) or spring (where a stream starts), not both.");
+      const r = i.points
+        ? await ctx.cityWater({ kind: "river", points: i.points as [number, number][], width: i.width_m ?? 8, depth: i.depth_m ?? 1.5 })
+        : await ctx.cityWater({ kind: "spring", x: i.spring!.x, y: i.spring!.y, width: i.width_m ?? 3 });
+      return json({ change: r.change, ...r.report });
     },
   }),
 

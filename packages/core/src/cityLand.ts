@@ -13,6 +13,7 @@ import { type CityClimate, type CitySpec, cityCells, cleanPoints, polygonSelfInt
 import { MATERIALS } from "./battle.ts";
 import { type MapLandform, type MapTrees, type TreeSpecies, LANDFORM_KINDS, TREE_GROUPS, TREE_SPECIES } from "./features.ts";
 import { distToPolyline, pointInPolygon } from "./geom.ts";
+import { type LandSculpt, addSculptToGround, sculptGeom, sculptHeights, sculptKey } from "./cityLandSculpt.ts";
 
 type Pt = [number, number];
 const clamp = (v: number, a: number, b: number) => (v < a ? a : v > b ? b : v);
@@ -94,17 +95,65 @@ export interface LandGrid {
 }
 
 const gridCache = new Map<string, LandGrid>();
+const formCache = new Map<string, Float32Array>();
 
 /** What the land is worked out from: a city map, or the editor's copy of one (its settings and features). */
-export type LandSource = { meta: { city?: CitySpec }; features?: { land?: readonly MapLandform[] } };
+export type LandSource = { meta: { city?: CitySpec }; features?: { land?: readonly MapLandform[]; landSculpt?: LandSculpt } };
 
-/** The land's height for every ground cell, or null when the city is flat (no landforms). Cached by what the landforms are, so asking again is free. */
+/** What the land's caches are keyed by: the size, the landforms and the brushing. */
+function landKey(spec: CitySpec, land: readonly MapLandform[] | undefined, sculpt: LandSculpt | undefined): string {
+  const { w, h } = cityCells(spec);
+  return `${w}x${h}@${spec.cellM}|${JSON.stringify(land ?? [])}|${sculptKey(sculpt)}`;
+}
+
+/** Whether the settlement has any land shaped (landforms or brushing), so its heights are worth working out. */
+export function hasLand(doc: LandSource | MapDoc): boolean {
+  const spec = doc.meta.city;
+  return !!spec && (!!doc.features?.land?.length || !!sculptHeights(doc.features?.landSculpt, sculptGeom(spec)));
+}
+
+/**
+ * The land's height for every ground cell: the landforms and the brushing (cityLandSculpt.ts), or null when the settlement is flat. Cached by what the landforms and the
+ * brushing are, so asking again is free.
+ */
 export function landGrid(doc: LandSource | MapDoc): LandGrid | null {
-  const land = doc.features?.land, spec = doc.meta.city;
-  if (!spec || !land?.length) return null;
+  const land = doc.features?.land, spec = doc.meta.city, sculpt = doc.features?.landSculpt;
+  if (!spec) return null;
+  const sg = sculptGeom(spec), brushed = !!sculptHeights(sculpt, sg);
+  if (!land?.length && !brushed) return null;
+  const key = landKey(spec, land, brushed ? sculpt : undefined);
+  const hit = gridCache.get(key);
+  if (hit) return hit;
+  const { w, h } = cityCells(spec), form = landformGrid(spec, land);
+  const data = form ? form.slice() : new Float32Array(w * h);
+  if (brushed) addSculptToGround(data, w, h, sculpt!, sg);
+  let min = Infinity, max = -Infinity;
+  for (let i = 0; i < data.length; i++) { const v = data[i]; if (v < min) min = v; if (v > max) max = v; }
+  const out: LandGrid = { w, h, cellM: spec.cellM, data, min, max };
+  if (gridCache.size > 6) gridCache.delete(gridCache.keys().next().value!);
+  gridCache.set(key, out);
+  return out;
+}
+
+/**
+ * Hand the cache a grid already worked out for this map's land (the editor's, kept up to date while it brushed), with its shading, so the next `landGrid` doesn't work
+ * it all out again. The grid must be what `landGrid` would give.
+ */
+export function primeLandGrid(doc: LandSource | MapDoc, grid: LandGrid, shade?: Float32Array) {
+  const spec = doc.meta.city;
+  if (!spec) return;
+  const sculpt = doc.features?.landSculpt, brushed = !!sculptHeights(sculpt, sculptGeom(spec));
+  if (gridCache.size > 6) gridCache.delete(gridCache.keys().next().value!);
+  gridCache.set(landKey(spec, doc.features?.land, brushed ? sculpt : undefined), grid);
+  if (shade) shadeCache.set(grid, shade);
+}
+
+/** The landforms' heights alone for every ground cell (without the brushing), or null when there are none. Cached by the landforms; shared, so don't change it. */
+export function landformGrid(spec: CitySpec, land: readonly MapLandform[] | undefined): Float32Array | null {
+  if (!land?.length) return null;
   const { w, h } = cityCells(spec);
   const key = `${w}x${h}@${spec.cellM}|${JSON.stringify(land)}`;
-  const hit = gridCache.get(key);
+  const hit = formCache.get(key);
   if (hit) return hit;
   const data = new Float32Array(w * h), cell = spec.cellM;
   for (const l of land) {
@@ -118,12 +167,9 @@ export function landGrid(doc: LandSource | MapDoc): LandGrid | null {
     }
     for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) data[y * w + x] += landformHeightAt(l, (x + 0.5) * cell, (y + 0.5) * cell);
   }
-  let min = Infinity, max = -Infinity;
-  for (let i = 0; i < data.length; i++) { const v = data[i]; if (v < min) min = v; if (v > max) max = v; }
-  const out: LandGrid = { w, h, cellM: cell, data, min, max };
-  if (gridCache.size > 6) gridCache.delete(gridCache.keys().next().value!);
-  gridCache.set(key, out);
-  return out;
+  if (formCache.size > 4) formCache.delete(formCache.keys().next().value!);
+  formCache.set(key, data);
+  return data;
 }
 
 const gridAt = (g: LandGrid, cx: number, cy: number) => g.data[clamp(cy, 0, g.h - 1) * g.w + clamp(cx, 0, g.w - 1)];
@@ -158,18 +204,24 @@ const shadeCache = new WeakMap<LandGrid, Float32Array>();
 export function landShade(g: LandGrid): Float32Array {
   const hit = shadeCache.get(g);
   if (hit) return hit;
-  const { w, h, cellM } = g, out = new Float32Array(w * h);
+  const out = new Float32Array(g.w * g.h);
   shadeCache.set(g, out);
+  landShadeBox(g, out, { x0: 0, y0: 0, x1: g.w, y1: g.h });
+  return out;
+}
+
+/** Work the shading out again in a box of cells (x1, y1 not included), into `out` (the grid's shading, as `landShade` gives it). */
+export function landShadeBox(g: LandGrid, out: Float32Array, box: { x0: number; y0: number; x1: number; y1: number }) {
+  const { w, h, cellM } = g;
   const L = [-0.5, -0.5, Math.SQRT1_2], ex = 2.2 / (2 * cellM);
-  for (let y = 0; y < h; y++) {
-    for (let x = 0; x < w; x++) {
+  for (let y = Math.max(0, box.y0); y < Math.min(h, box.y1); y++) {
+    for (let x = Math.max(0, box.x0); x < Math.min(w, box.x1); x++) {
       const gx = (gridAt(g, x + 1, y) - gridAt(g, x - 1, y)) * ex, gy = (gridAt(g, x, y + 1) - gridAt(g, x, y - 1)) * ex;
       const n = 1 / Math.sqrt(gx * gx + gy * gy + 1);
       const lit = (-gx * L[0] - gy * L[1] + L[2]) * n;
       out[y * w + x] = clamp(1 + 1.1 * (lit - L[2]), 0.68, 1.25);
     }
   }
-  return out;
 }
 
 /** A contour interval (metres) that gives a readable number of lines for this much rise and fall. */

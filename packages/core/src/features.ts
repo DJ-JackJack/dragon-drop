@@ -402,6 +402,47 @@ export interface MapLandform {
   name?: string;
 }
 
+/**
+ * City maps: the land as brushed by hand, over the landforms (cityLandSculpt.ts). A grid of `cell` metres (a whole number of ground cells), `w` x `h` cells, holding how much
+ * higher or lower each cell is than the landforms make it; only the tiles of 32 x 32 cells that were brushed are kept (`tiles`, by "tx,ty": centimetres as little-endian
+ * 16-bit numbers, row by row, in base64).
+ */
+export interface LandSculpt {
+  cell: number;
+  w: number;
+  h: number;
+  tiles: Record<string, string>;
+}
+
+/** A change to the brushed land: the tiles that changed (null: the tile is back to the landforms' heights). */
+export interface LandSculptPatch {
+  cell: number;
+  w: number;
+  h: number;
+  tiles: Record<string, string | null>;
+}
+
+/** The characters of one tile (32 x 32 cells, 2 bytes each, in base64). */
+export const LAND_SCULPT_TILE_CHARS = 2732;
+const TILE_TEXT = /^[A-Za-z0-9+/]{2730}(?:[A-Za-z0-9+/]=|==)$/;
+
+/** The brushed land after a change (tiles that don't fit the grid or aren't whole are left out), or undefined when nothing is brushed any more. */
+export function mergeLandSculpt(cur: LandSculpt | undefined, p: LandSculptPatch | null): LandSculpt | undefined {
+  if (!p) return undefined;
+  const ok = Number.isInteger(p.w) && Number.isInteger(p.h) && p.w >= 1 && p.h >= 1 && p.w <= 4096 && p.h <= 4096 && p.cell > 0 && Number.isFinite(p.cell);
+  if (!ok) return cur;
+  const same = !!cur && cur.cell === p.cell && cur.w === p.w && cur.h === p.h;
+  const tiles: Record<string, string> = same ? { ...cur!.tiles } : {};
+  const tw = Math.ceil(p.w / 32), th = Math.ceil(p.h / 32);
+  for (const [key, v] of Object.entries(p.tiles ?? {})) {
+    const m = /^(\d+),(\d+)$/.exec(key);
+    if (!m || Number(m[1]) >= tw || Number(m[2]) >= th) continue;
+    if (v === null) delete tiles[key];
+    else if (typeof v === "string" && TILE_TEXT.test(v)) tiles[key] = v;
+  }
+  return Object.keys(tiles).length ? { cell: p.cell, w: p.w, h: p.h, tiles } : undefined;
+}
+
 /** Trees on a city map: an area of wood, orchard or scattered trees (an outline), a row along a line, or one tree (one point). Their kind follows the city's climate unless given. */
 export const TREE_GROUPS = ["wood", "orchard", "scattered", "row", "tree"] as const;
 export type TreeGroup = (typeof TREE_GROUPS)[number];
@@ -533,6 +574,8 @@ export interface Features {
   streets?: MapStreet[];
   /** City maps: the lie of the land (hills, ridges, valleys, plateaus, slopes). */
   land?: MapLandform[];
+  /** City maps: the land as brushed by hand, over the landforms. */
+  landSculpt?: LandSculpt;
   /** City maps: woods, orchards, rows and single trees. */
   trees?: MapTrees[];
   /** City maps: walls (towers and gates are worked out from them and the streets: cityWalls.ts). */
@@ -589,6 +632,8 @@ export interface FeaturesPatch {
   removeStreets?: string[];
   upsertLand?: MapLandform[];
   removeLand?: string[];
+  /** The brushed land's changed tiles, or null to take all the brushing away. Like the realms' painting, a patch that doesn't set it keeps it. */
+  setLandSculpt?: LandSculptPatch | null;
   upsertTrees?: MapTrees[];
   removeTrees?: string[];
   upsertCityWalls?: MapCityWall[];
@@ -721,6 +766,8 @@ export function applyFeaturesPatch(f: Features, p: FeaturesPatch): Features {
     for (const x of p.upsertLand ?? []) land.set(x.id, x);
     out.land = [...land.values()];
   } else if (f.land) out.land = f.land;
+  if (p.setLandSculpt !== undefined) { const s = mergeLandSculpt(f.landSculpt, p.setLandSculpt); if (s) out.landSculpt = s; }
+  else if (f.landSculpt) out.landSculpt = f.landSculpt;
   if (p.upsertTrees || p.removeTrees) {
     const trees = new Map((f.trees ?? []).map((x) => [x.id, x]));
     for (const id of p.removeTrees ?? []) trees.delete(id);

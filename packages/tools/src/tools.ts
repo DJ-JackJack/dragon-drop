@@ -70,6 +70,8 @@ export interface ToolContext {
   readCityStreets?(o: { area?: [number, number][]; samples: [number, number][]; others?: [number, number][]; tolerance?: number }): Promise<{ streets: { points: [number, number][]; width: number; kind: StreetKind }[]; alreadyThere: number }>;
   readCityWater?(o: { area?: [number, number][]; samples: { x: number; y: number; material: number }[]; others?: [number, number][]; tolerance?: number }): Promise<{ runs: { material: number; runs: number[] }[]; cells: number; alreadyThere: number }>;
   paintCityCells?(runs: { material: number; runs: number[] }[], label: string): number;
+  /** Water that follows the open settlement's land, as one edit (Hub.cityWater): what was done, in numbers and words. */
+  cityWater?(req: import("@mapmaker/core").CityWaterRequest, label?: string): Promise<{ change: number; report: Record<string, unknown> }>;
   /** Colour the settlement's ground from its trace picture, as one edit (Hub.cityGroundFromPicture): each ground's new colour and how many places it was measured at. */
   cityGroundFromPicture?(only?: string[]): Promise<{ colours: Record<string, string>; samples: Record<string, number> }>;
   /** The settlement against its trace picture (Hub.compareCityTrace): square by square, and the picture tinted by a measure when `heat` is asked for. */

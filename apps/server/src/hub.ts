@@ -14,7 +14,7 @@ import {
   type ReferenceKind, type RefInfo, PICTURE_HEAD_BYTES, REFERENCE_KIND_TYPE, pictureKind,
   type RiverNet, resolveWaterNames, riverNet, seaNear, type NamedWater, type RiverSize, type RiverSource, type SelectableShape, RIVER_SIZE_SHARE, courseRivers, riverChannel, riverCourse, riverHeadAt, shapeBounds,
   type LinkedMap, type ProjectInfo, mapKindOf, mapRectOn,
-  citySizeError, cityFromWorld, citySizeForPlace, createCityDoc, distToPolyline, type readStreets, type readWater, type StreetKind, defaultCellM, isCity, isWorld, renderCity, battleFromCity, cityBattleSquares, MAX_BATTLE_PX, type RoofPools, groupRoofAssets, CitySpace, citySpec, tracePoint, traceToPicture, type RoofStyle,
+  type CityWaterRequest, cleanCityWaterRequest, citySizeError, cityFromWorld, citySizeForPlace, createCityDoc, distToPolyline, type readStreets, type readWater, type StreetKind, defaultCellM, isCity, isWorld, renderCity, battleFromCity, cityBattleSquares, MAX_BATTLE_PX, type RoofPools, groupRoofAssets, CitySpace, citySpec, tracePoint, traceToPicture, type RoofStyle,
   type PrefabTurn, makePrefab, placePrefab, prefabDoc, type GenerateRequest, cleanGenerateRequest, chooseRoof, cleanBuilding, cleanStreet, isLandStart, startLand, fitTrace, imageSize, IMAGE_HEAD_BYTES,
   surveyRoute, playerView, type PrintOptions, MAX_PRINT_PAGES, boxResize, describePlan, inkSaver, planPrint, printPages, writePdf,
   groundHex, groundMaterialId, groundSamplePoints, type sampleGroundColours, MATERIALS, groundTextures,
@@ -655,6 +655,37 @@ export class Hub {
       W: doc.height.w, H: doc.height.h, heights: doc.height.data.slice(), meta: structuredClone(doc.meta), features: structuredClone(doc.features ?? { places: [], labels: [] }),
       compare: { ...(o.area && { area: o.area }), ...(o.square && { square: o.square }) }, ...(o.heat && { heat: o.heat, heatMax: o.heatMax }),
     } }) as CompareAnswer;
+  }
+
+  /**
+   * Water that follows the open settlement's land (core cityWater.ts, worked out on the compute thread): a hollow filled, a stream from a spring, or a river along a course
+   * with its bed cut into the land. One edit: the ground cells and the river's bed together.
+   */
+  async cityWater(req: CityWaterRequest, author: "user" | "claude", label?: string): Promise<{ change: number; report: Record<string, unknown> }> {
+    const op = this.open;
+    if (!op) throw new Error("No project is open.");
+    const session = op.session, doc = session.doc;
+    if (!isCity(doc)) throw new Error("Water that follows the land is for settlement maps.");
+    for (let tries = 0; ; tries++) {
+      const stamp = doc.meta.updatedAt, r = await this.compute.cityWater(doc, req);
+      if ("error" in r) throw new Error(r.error);
+      if (this.open !== op || op.session !== session) throw new Error("Another map was opened while the water was being worked out.");
+      // (the map changed meanwhile: work it out again from the map as it is now)
+      if (doc.meta.updatedAt !== stamp && tries < 2) continue;
+      const W = doc.height.w;
+      let x0 = Infinity, y0 = Infinity, x1 = -1, y1 = -1;
+      for (const i of r.idx) { const x = i % W, y = (i - x) / W; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+      const rect = x1 >= 0 ? { x: x0, y: y0, w: x1 - x0 + 1, h: y1 - y0 + 1 } : null;
+      if (!rect && !r.sculpt) throw new Error("That changes nothing: the water is already there.");
+      const data = rect ? new Float32Array(rect.w * rect.h) : new Float32Array(0);
+      if (rect) {
+        for (let y = 0; y < rect.h; y++) data.set(doc.height.data.subarray((rect.y + y) * W + rect.x, (rect.y + y) * W + rect.x + rect.w), y * rect.w);
+        for (let k = 0; k < r.idx.length; k++) { const i = r.idx[k], x = i % W, y = (i - x) / W; data[(y - rect.y) * rect.w + (x - rect.x)] = r.mat[k]; }
+      }
+      const what = label ?? (req.kind === "lake" ? "Fill a hollow with water" : req.kind === "spring" ? "Stream from a spring" : "River along a course");
+      const res = session.execute({ op: "patch_heights", rect, data, ...(r.sculpt && { features: { setLandSculpt: r.sculpt } }) }, author, what);
+      return { change: res.seq, report: r.report };
+    }
   }
 
   /** Set ground cells of the open city map as one edit (runs along the rows by material). Returns how many changed. */
@@ -1749,6 +1780,13 @@ export class Hub {
           } catch (e) { this.send(ws, { t: "picture_read", what: msg.what, error: (e as Error).message }); }
           return;
         }
+        case "city_water": {
+          const req = cleanCityWaterRequest(msg.req);
+          if (!req) throw new Error("That water request isn't one Dragon Drop knows.");
+          const r = await this.cityWater(req, "user");
+          this.send(ws, { t: "city_water_done", report: r.report });
+          return;
+        }
         case "paint_cells":
           this.paintCityCells(msg.runs, String(msg.label).slice(0, 80) || "Paint ground");
           return;
@@ -2065,6 +2103,7 @@ export class Hub {
       readCityStreets: (o) => self.readCityStreets(o),
       readCityWater: (o) => self.readCityWater(o),
       paintCityCells: (runs, label) => self.paintCityCells(runs, label, "claude"),
+      cityWater: (req, label) => self.cityWater(req, "claude", label),
       cityGroundFromPicture: (only) => self.cityGroundFromPicture("claude", only),
       compareTrace: (o) => self.compareCityTrace(o),
       createBattleFromCity: async (o) => {
@@ -2219,7 +2258,7 @@ export class Hub {
       setSelection: refuse,
       saveCheckpoint: undefined, restoreCheckpoint: undefined, carveValleys: undefined, drawRiver: undefined, createRegional: undefined, levels: undefined, exportBattle: undefined,
       drainLake: undefined, checkpointHeights: undefined, duplicateMap: undefined,
-      readCityPicture: undefined, readCityStreets: undefined, readCityWater: undefined, paintCityCells: undefined, cityGroundFromPicture: undefined, compareTrace: undefined, createBattleHere: undefined, createCityHere: undefined, createBattleFromCity: undefined,
+      readCityPicture: undefined, readCityStreets: undefined, readCityWater: undefined, paintCityCells: undefined, cityWater: undefined, cityGroundFromPicture: undefined, compareTrace: undefined, createBattleHere: undefined, createCityHere: undefined, createBattleFromCity: undefined,
     };
   }
 

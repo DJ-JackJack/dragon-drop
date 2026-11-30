@@ -1561,6 +1561,8 @@ try {
     await page.getByTestId("city-street-bridge").selectOption("auto");
     // the land: a hill by a click with the Land tool, a valley by points; the status reads the height; the hill is selected by its top and made higher in the inspector
     await page.keyboard.press("l");
+    await page.getByTestId("tool-hint").getByText(/raise the land under the brush/).waitFor({ timeout: 5000 }); // (it opens on its brushes)
+    await page.getByTestId("city-land-hill").click();
     await page.getByTestId("tool-hint").getByText(/drag out from its top/).waitFor({ timeout: 5000 });
     await page.mouse.click(cx(380), cy(120));
     await page.getByTestId("history").getByText("Add hill").first().waitFor({ timeout: 5000 });
@@ -1576,6 +1578,22 @@ try {
     await page.getByTestId("city-land-edit-height").fill("30");
     await page.getByTestId("city-land-edit-height").press("Tab");
     await page.getByTestId("history").getByText("Hill: 30 m").first().waitFor({ timeout: 5000 });
+    // brushing the land: three strokes of the Lower brush dig a hollow (an edit each), and the Water tool fills it up to its rim
+    await page.getByTestId("ctool-hills").click();
+    await page.getByTestId("city-land-lower").click();
+    for (let k = 0; k < 3; k++) {
+      await page.mouse.move(cx(525), cy(70));
+      await page.mouse.down();
+      await page.mouse.move(cx(555), cy(70), { steps: 6 });
+      await page.mouse.up();
+    }
+    await page.getByTestId("history").getByText("Lower the land").nth(2).waitFor({ timeout: 5000 });
+    await page.getByTestId("ctool-citywater").click();
+    await page.getByTestId("city-water-lake").click();
+    await page.mouse.click(cx(540), cy(70));
+    await page.getByTestId("history").getByText("Fill a hollow with water").first().waitFor({ timeout: 10000 });
+    await page.mouse.move(cx(540), cy(72));
+    await page.getByTestId("city-status").getByText(/water/).waitFor({ timeout: 5000 });
     // trees: a wood (an outline finished by a double-click) and one tree; then a cold climate
     await page.getByTestId("ctool-trees").click(); // (the rail: the keyboard is still in the height box)
     await page.mouse.click(cx(60), cy(40));
