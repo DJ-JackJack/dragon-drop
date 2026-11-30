@@ -19,6 +19,7 @@ import { ASSET_TOOLS, ASSET_BATTLE_TOOL_NAMES } from "./assetTools.ts";
 import { BATTLE_TOOLS, battleSummary } from "./battleTools.ts";
 import { CITY_TOOLS, CITY_TOOL_NAMES, citySummary } from "./cityTools.ts";
 import { CITY_LAND_TOOLS, CITY_LAND_TOOL_NAMES } from "./cityLandTools.ts";
+import { REVEAL_TOOLS } from "./revealTools.ts";
 import { CITY_PLAN_TOOLS, CITY_PLAN_TOOL_NAMES } from "./cityPlanTools.ts";
 import { CITY_WALL_TOOLS, CITY_WALL_TOOL_NAMES } from "./cityWallTools.ts";
 import { CITY_NAME_TOOLS, CITY_NAME_TOOL_NAMES } from "./cityNameTools.ts";
@@ -1826,6 +1827,7 @@ export const TOOLS = [
   ...TRACE_TOOLS,
   ...CITY_TOOLS,
   ...CITY_LAND_TOOLS,
+  ...REVEAL_TOOLS,
   ...CITY_PLAN_TOOLS,
   ...CITY_WALL_TOOLS,
   ...CITY_NAME_TOOLS,

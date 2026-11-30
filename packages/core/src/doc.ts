@@ -90,6 +90,8 @@ export interface MapMeta {
   furniture?: MapFurniture;
   /** This map's measurement system, over Settings' (units.ts; missing or null: as in Settings). Only what is shown: the map's own units inside never change. */
   units?: Units | null;
+  /** World maps and settlements: the player screen shows only what has been revealed (core fog.ts; a battlemap's fog is its level's `battle.fog`). */
+  fog?: boolean;
   /** Set on a regional map: the map and area it was made from. */
   parent?: ParentLink;
   /**

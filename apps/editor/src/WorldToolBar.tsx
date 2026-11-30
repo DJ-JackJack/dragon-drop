@@ -3,6 +3,7 @@ import { REALM_HINT, RealmToolBar } from "./RealmBar.tsx";
 import { GROUND_HINT, GroundToolBar } from "./GroundBar.tsx";
 import { type LabelKind, type LineKind, type PlaceType, type RiverSize, MAX_SMOOTH_REACH_PX, TRAVEL_MODES, type TravelModeId, describeRoute, placeKind, routeLength, travelEstimates, type Units, distUnit, paceFromMi, paceToMi } from "@mapmaker/core";
 import { MEASURE_HINT, measureCtl, useMeasure, worldLength } from "./measure.ts";
+import { REVEAL_HINT, RevealToolBar, RouteToPlayers } from "./revealUi.tsx";
 import { store } from "./store.ts";
 import { unitsNow, useMapUnits } from "./units.tsx";
 import { RIVER_SIZE_NAMES } from "./WaterPanel.tsx";
@@ -93,7 +94,7 @@ export function WorldToolBar({ tool, brush, onBrush, lineKind, onLineKind, lineA
   riverMode: RiverMode; onRiverMode: (m: RiverMode) => void; riverSize: RiverSize; onRiverSize: (s: RiverSize) => void;
 }) {
   const ms = useMeasure();
-  const hint = tool === "line" ? lineHint(lineKind, lineAuto) : tool === "river" ? riverHint(riverMode) : tool === "measure" ? measureHint(ms, unitsNow()) : tool === "realm" ? REALM_HINT : tool === "biome" ? GROUND_HINT : TOOL_HINTS[tool];
+  const hint = tool === "line" ? lineHint(lineKind, lineAuto) : tool === "river" ? riverHint(riverMode) : tool === "measure" ? measureHint(ms, unitsNow()) : tool === "realm" ? REALM_HINT : tool === "biome" ? GROUND_HINT : tool === "reveal" ? REVEAL_HINT : TOOL_HINTS[tool];
   return (
     <ToolBar hint={hint || undefined} tool={{ id: tool, name: TOOL_GROUPS.flatMap((g) => g.tools).find((t) => t.id === tool)?.label ?? tool }}>
       {tool === "line" && (
@@ -126,7 +127,8 @@ export function WorldToolBar({ tool, brush, onBrush, lineKind, onLineKind, lineA
           )}
         </>
       )}
-      {tool === "measure" && <WorldMeasure ms={ms} />}
+      {tool === "measure" && <><WorldMeasure ms={ms} /><RouteToPlayers /></>}
+      {tool === "reveal" && <RevealToolBar />}
       {tool === "realm" && <RealmToolBar />}
       {tool === "biome" && <GroundToolBar />}
       {tool === "area" && (

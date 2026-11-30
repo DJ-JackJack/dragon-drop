@@ -192,20 +192,24 @@ export class Hub {
 
   constructor(readonly store: ProjectStore, private modelCall: ModelCall | null, private compute: MapCompute = new WorkerCompute(), private opts: HubOptions = {}) {}
 
-  /** What the player screen shows (in memory only): a part of the battlemap the DM chose, in squares, or all of it. */
+  /** What the player screen shows (in memory only): a part of the map the DM chose, in its own units (squares, map px, metres), or all of it. */
   private playerRect: { x: number; y: number; w: number; h: number } | null = null;
+  /** The route the DM put on the player screen (the ruler's, in the map's units, with its length in words), in memory only. */
+  private playerRoute: { points: [number, number][]; label: string } | null = null;
   /** The players' picture of the battlemap level on screen, and what it was made from (the map, level and change). */
   private playerPic: { key: string; jpeg: Uint8Array } | null = null;
   private playerPicWork: { key: string; done: Promise<Uint8Array> } | null = null;
 
   /**
-   * The open battlemap's level on screen as the players see it on the player screen: lights and darkness on; GM-only things, the numbered notes and the secret doors'
-   * marks left out (core playerView, dmMarks); no roofs. A JPEG, made once per change (several screens share it). Null when the open map isn't a battlemap.
-   * The fog is not in it: the player screen draws that itself from the reveals, so revealing needs no new picture.
+   * The open map as the players see it on the player screen. A battlemap's level on screen: lights and darkness on; GM-only things, the numbered notes and the secret
+   * doors' marks left out (core playerView, dmMarks); no roofs. A world map: its painted (or relief, or ink) picture, the size of the map; a settlement: its picture,
+   * up to 4096 px a side; their names and markers (the players' version) are drawn by the player screen itself, like the fog, so naming or revealing needs no new
+   * picture. A JPEG, made once per change (several screens share it). Null when no map is open.
    */
   async playerPicture(): Promise<Uint8Array | null> {
     const op = this.open;
-    if (!op || !isBattle(op.session.doc)) return null;
+    if (!op) return null;
+    if (!isBattle(op.session.doc)) return this.playerMapPicture(op);
     const session = op.session, f = session.doc.features;
     // (a change of what is revealed only doesn't change the picture)
     const { reveals: _r, ...shown } = f ?? { places: [], labels: [] };
@@ -221,6 +225,30 @@ export class Hub {
       const { w, h } = battleImageSize(battleSpec(doc));
       const data = await this.compute.battle(doc, { overlay: true, lights: true, dmMarks: false, ...assets.opts });
       return encodeJpeg({ w, h, data }, 88, 20_000_000);
+    })();
+    this.playerPicWork = { key, done };
+    try {
+      const jpeg = await done;
+      this.playerPic = { key, jpeg };
+      return jpeg;
+    } finally {
+      if (this.playerPicWork?.key === key) this.playerPicWork = null;
+    }
+  }
+
+  /** A world map's or settlement's picture for the player screen (see playerPicture), keyed by what it is drawn from: not the names, places, roads, realms or reveals. */
+  private async playerMapPicture(op: OpenProject): Promise<Uint8Array> {
+    const doc = op.session.doc, f = doc.features ?? { places: [], labels: [] }, m = doc.meta;
+    const { reveals: _r, places: _p, labels: _l, lines: _n, realms: _rl, realmCells: _rc, waterNames: _w, trace: _t, ...drawn } = f;
+    const key = `${op.id}:${m.kind ?? "world"}:${JSON.stringify({ climate: m.climate, sea: m.seaLevel, style: m.style, seed: m.seed, city: m.city })}:${textHash(JSON.stringify(drawn))}:${heightsSum(doc.height.data)}`;
+    if (this.playerPic?.key === key) return this.playerPic.jpeg;
+    if (this.playerPicWork?.key === key) return this.playerPicWork.done;
+    const done = (async () => {
+      if (isCity(doc)) return encodeJpeg(await this.compute.city(doc, { maxSize: 4096, roofTiles: await this.cityRoofTiles(doc) }), 88, 20_000_000);
+      const { img, rivers } = await this.renderDoc(doc, () => this.refreshDerived(op, true));
+      const region = { x: 0, y: 0, w: img.w, h: img.h }, { img: out, scale } = cropScale(img, region, Math.min(4096, Math.max(img.w, img.h)));
+      drawRivers(out, region, scale, rivers);
+      return encodeJpeg(out, 90, 20_000_000);
     })();
     this.playerPicWork = { key, done };
     try {
@@ -400,6 +428,7 @@ export class Hub {
       if (this.open?.id === id) return;
       // (the player screen shows the whole of the next map until the DM chooses a part of it)
       if (this.playerRect) { this.playerRect = null; this.broadcast({ t: "player_view", rect: null }); }
+      if (this.playerRoute) { this.playerRoute = null; this.broadcast({ t: "player_route", route: null }); }
       if (!(await this.store.exists(id))) throw new Error(`No project "${id}".`);
       await this.flush();
       const doc = await this.store.load(id);
@@ -1609,6 +1638,9 @@ export class Hub {
     this.send(ws, { t: "claude_state", state: this.claude });
     if (this.allowAll) this.send(ws, { t: "allow_all", on: true, via: this.allowAll.via, until: this.allowAll.until });
     this.send(ws, { t: "selection", selection: this.selection, lock: this.selectionLock });
+    // what the player screen shows (a player screen opened after the DM chose a part of the map, or put a route on it, must know)
+    if (this.playerRect) this.send(ws, { t: "player_view", rect: this.playerRect });
+    if (this.playerRoute) this.send(ws, { t: "player_route", route: this.playerRoute });
     // what happened at start (a map skipped), told once, to the first editor that connects
     if (this.startupNotes.length) for (const message of this.startupNotes.splice(0)) this.send(ws, { t: "error", message });
   }
@@ -1743,6 +1775,7 @@ export class Hub {
         case "hello":
           await this.sendProject(ws);
           this.send(ws, { t: "player_view", rect: this.playerRect });
+          this.send(ws, { t: "player_route", route: this.playerRoute });
           for (const a of this.asks.values()) this.send(ws, a.msg); // a question still open shows on a page opened since
           return;
         case "confirm_answer": {
@@ -1843,6 +1876,13 @@ export class Hub {
         }
         case "prefabs_list":
           return await this.sendPrefabs(ws);
+        case "player_route": {
+          const r = msg.route, ok = (p: unknown): p is [number, number] => Array.isArray(p) && Number.isFinite(p[0]) && Number.isFinite(p[1]);
+          const points = r && Array.isArray(r.points) ? r.points.filter(ok).slice(0, 2000).map(([x, y]) => [x, y] as [number, number]) : [];
+          this.playerRoute = points.length >= 2 ? { points, label: String(r!.label ?? "").slice(0, 120) } : null;
+          this.broadcast({ t: "player_route", route: this.playerRoute });
+          return;
+        }
         case "player_view": {
           const r = msg.rect;
           this.playerRect = r && [r.x, r.y, r.w, r.h].every((v) => typeof v === "number" && Number.isFinite(v)) && r.w > 0 && r.h > 0 ? { x: r.x, y: r.y, w: r.w, h: r.h } : null;

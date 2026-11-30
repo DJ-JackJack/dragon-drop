@@ -23,7 +23,7 @@ export function ToolRail({ groups, active, onPick, testId, names = true, onNames
           {g.tools.map((x) => (
             <button
               key={x.id} className={`rail-tool${active === x.id ? " on" : ""}`} aria-label={x.label} aria-pressed={active === x.id}
-              title={`${forAssistant(x.tip)} (${x.key})`} onClick={() => onPick(x.id)} data-testid={testId?.(x.id)}
+              title={`${forAssistant(x.tip)}${x.key ? ` (${x.key})` : ""}`} onClick={() => onPick(x.id)} data-testid={testId?.(x.id)}
             >
               <ToolIcon id={x.id} />
               <span className="rail-name">{SHORT[x.label] ?? x.label}</span>

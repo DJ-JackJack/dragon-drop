@@ -14,7 +14,7 @@ import { MapUnitsChoice, unitsNow, useUnitsPref } from "./units.tsx";
 import { AssetPanel } from "./AssetPanel.tsx";
 import { CityView } from "./CityView.tsx";
 import { CityInspector, CitySummary, CityToolBar } from "./CityPanels.tsx";
-import { CITY_TOOL_DEFS, CITY_TOOL_GROUPS, type CityUi, defaultCityUi, isLandBrush } from "./cityUi.ts";
+import { CITY_TOOL_DEFS, CITY_TOOL_GROUPS, type CityUi, cityViewBox, defaultCityUi, isLandBrush } from "./cityUi.ts";
 import { BATTLE_TOOLS, BATTLE_TOOL_GROUPS, BattleInspector, BattleKey, BattleSettings, BattleToolBar, BattleView, type BattleUi, defaultBattleUi } from "./Battle.tsx";
 import { ToolRail } from "./ToolRail.tsx";
 import { ObjectsList } from "./ObjectsList.tsx";
@@ -22,7 +22,8 @@ import { type RiverMode, WorldToolBar } from "./WorldToolBar.tsx";
 import { WaterNameBox, WaterSection } from "./WaterPanel.tsx";
 import type { WaterPick } from "./waterUi.ts";
 import type { RiverSize } from "@mapmaker/core";
-import { type AreaShape, type Brush, type Tool, MapView } from "./MapView.tsx";
+import { type AreaShape, type Brush, type Tool, MapView, worldViewBox } from "./MapView.tsx";
+import { PlayerScreenBox } from "./revealUi.tsx";
 import { type ToolDef, TOOL_GROUPS } from "./toolDefs.ts";
 import { ShortcutHelp } from "./ShortcutHelp.tsx";
 import { SelectionBar } from "./SelectionBar.tsx";
@@ -475,6 +476,7 @@ export function App() {
           )}
 
           </>}
+          {s.meta && !isBattle && <PlayerScreenBox meta={s.meta} view={() => { if (!isCity) return worldViewBox.current; const b = cityViewBox.current; return b ? { x: b.x0, y: b.y0, w: b.x1 - b.x0, h: b.y1 - b.y0 } : null; }} />}
           {s.meta && <OtherMaps meta={s.meta} projects={s.projects} />}
           {s.meta && <DeleteMap meta={s.meta} />}
 

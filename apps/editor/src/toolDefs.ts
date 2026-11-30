@@ -29,5 +29,6 @@ export const TOOL_GROUPS: { name: string; tools: ToolDef[] }[] = [
     { id: "detail", label: "Detail map", key: "D", tip: "Drag a box around an area to make a separate, more detailed map of it" },
     { id: "battlehere", label: "Battlemap here", key: "M", tip: "Click a spot to make a battlemap of the ground there (its climate, rivers, lakes and coast choose the floors)" },
     { id: "cityhere", label: "Settlement here", key: "Y", tip: "Click a place or a spot to start a settlement map there: a village, a town or a city (its climate, height, slope, coast and river come from the world map)" },
+    { id: "reveal", label: "Reveal", key: "", tip: "For the player screen: drag an area or a circle to show it to the players, or hide one again; reveal the land along the ruler's route (no key)" },
   ] },
 ];

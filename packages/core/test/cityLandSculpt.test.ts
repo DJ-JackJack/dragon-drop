@@ -141,6 +141,23 @@ describe("the land's heights with the brushing", () => {
   });
 });
 
+describe("the player screen's shapes", () => {
+  it("makes circles and bands along a route that never cross themselves", async () => {
+    const { circlePoints, routeReveal, isRevealed } = await import("../src/index.ts");
+    const c = circlePoints(50, 50, 10);
+    expect(isRevealed([{ id: "a", points: c }], 50, 58)).toBe(true);
+    expect(isRevealed([{ id: "a", points: c }], 50, 62)).toBe(false);
+    const legs = routeReveal([[0, 0], [100, 0], [100, 100]], 5);
+    expect(legs).toHaveLength(2);
+    const rs = legs.map((points, i) => ({ id: String(i), points }));
+    expect(isRevealed(rs, 50, 4)).toBe(true);
+    expect(isRevealed(rs, 104, 60)).toBe(true);
+    expect(isRevealed(rs, 50, 7)).toBe(false);
+    expect(isRevealed(rs, 103, -3)).toBe(true); // (the corner is round)
+    expect(routeReveal(Array.from({ length: 500 }, (_, i) => [i, 0] as [number, number]), 3).length).toBeLessThanOrEqual(60);
+  });
+});
+
 describe("water that follows the land", () => {
   const ground = () => new Float32Array(300 * 200).fill(5);
   const hollow = () => brush(undefined, { mode: "lower", points: [[300, 200]], radius: 80, strength: 6 }).result(undefined);

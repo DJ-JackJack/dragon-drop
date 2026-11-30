@@ -30,11 +30,16 @@ import { realmCtl } from "./realmUi.ts";
 import { groundCtl } from "./groundUi.ts";
 import { unitsNow, useMapUnits } from "./units.tsx";
 import { measureCtl, worldLength } from "./measure.ts";
+import { drawFog, drawRevealOutlines, openPlayerScreen } from "./fogDraw.ts";
+import { revealCtl } from "./revealUi.tsx";
 
 export type BrushTool = "raise" | "lower" | "smooth" | "flatten" | "land" | "water";
 /** Most screen px per map px (so a very fine grid can still be inspected). */
 const MAX_ZOOM = 80;
-export type Tool = "pan" | "select" | "area" | "measure" | "place" | "label" | "region" | "realm" | "biome" | "detail" | "line" | "river" | "battlehere" | "cityhere" | BrushTool;
+export type Tool = "pan" | "select" | "area" | "measure" | "place" | "label" | "region" | "realm" | "biome" | "detail" | "line" | "river" | "battlehere" | "cityhere" | "reveal" | BrushTool;
+
+/** The part of the world map on screen, in map px (kept as the view draws; the player screen's Show my view sends it). */
+export const worldViewBox: { current: { x: number; y: number; w: number; h: number } | null } = { current: null };
 /** The shape the Select area tool drags out. */
 export type AreaShape = "rect" | "circle" | "free" | "poly";
 const isBrush = (t: Tool): t is BrushTool => ["raise", "lower", "smooth", "flatten", "land", "water"].includes(t);
@@ -128,7 +133,7 @@ export function MapView({ meta, tool, brush, showGrid, onShowGrid, hillshade, sm
   const drawQueued = useRef(false);
   const pointer = useRef<{ x: number; y: number } | null>(null);
   const drag = useRef<{
-    mode: "pan" | "brush" | "move" | "draw" | "river" | "rect" | "area" | "marquee" | "trace" | "realm" | "biome"; sx: number; sy: number; ox: number; oy: number; lastX: number; lastY: number; target?: number;
+    mode: "pan" | "brush" | "move" | "draw" | "river" | "rect" | "area" | "marquee" | "trace" | "realm" | "biome" | "reveal"; sx: number; sy: number; ox: number; oy: number; lastX: number; lastY: number; target?: number;
     hit?: Hit;
     /** move: the places and labels moving together (when there are two or more), whether the pointer has really moved yet, and whether it went down on one of a group (a click without a drag then picks that one). marquee: whether it adds to the group, and what was in it before. */
     ids?: string[]; moved?: boolean; groupClick?: boolean; add?: boolean; base?: string[];
@@ -213,8 +218,9 @@ export function MapView({ meta, tool, brush, showGrid, onShowGrid, hillshade, sm
   useEffect(() => {
     traceCtl.redraw = requestDraw;
     compareCtl.redraw = requestDraw;
+    revealCtl.redraw = requestDraw;
     const off = traceCtl.subscribe(requestDraw);
-    return () => { off(); if (traceCtl.redraw === requestDraw) traceCtl.redraw = () => {}; if (compareCtl.redraw === requestDraw) compareCtl.redraw = () => {}; };
+    return () => { off(); if (traceCtl.redraw === requestDraw) traceCtl.redraw = () => {}; if (compareCtl.redraw === requestDraw) compareCtl.redraw = () => {}; if (revealCtl.redraw === requestDraw) revealCtl.redraw = null; };
   }, [requestDraw]);
   const traceMode = useSyncExternalStore(traceCtl.subscribe, () => traceCtl.state.mode);
 
@@ -531,6 +537,10 @@ export function MapView({ meta, tool, brush, showGrid, onShowGrid, hillshade, sm
     }
     hitsRef.current = drawFeatures(ctx, withWaterLabels(f, waterRef.current), { scale: v.scale, ox: v.ox, oy: v.oy, mapWidth: m.width, fitScale: Math.min(W / m.width, H / m.height) * 0.95, labelScale: optsRef.current.labelScale, labels: optsRef.current.showLabels, markers: optsRef.current.showMarkers, realms: optsRef.current.showRealms || optsRef.current.tool === "realm", faintGmOnly: true }, groupRef.current.length >= 2 ? new Set(groupRef.current) : selRef.current);
     drawSelectionOverlay(ctx, v, selectionRef.current.selection, selectionRef.current.lock, f, drag.current, pointer.current, optsRef.current.areaShape, toMapRef.current);
+    // the player screen's fog, faintly: what the players can't see (and the reveals' outlines and the drag while revealing)
+    worldViewBox.current = { x: -v.ox / v.scale, y: -v.oy / v.scale, w: W / v.scale, h: H / v.scale };
+    if (m.fog) drawFog(ctx, f.reveals, v, W, H, optsRef.current.tool === "reveal" ? 0.55 : 0.35, Math.max(2, Math.min(W, H) * 0.006));
+    if (optsRef.current.tool === "reveal") { drawRevealOutlines(ctx, f.reveals, v); revealCtl.draw(ctx, v); }
     // title, scale bar, compass and frame (what exports will show)
     drawFurniture(ctx, m.furniture, { x: v.ox, y: v.oy, w: m.width * v.scale, h: m.height * v.scale, mapWidthPx: m.width, kmPerPx: m.kmPerPx, unit: viewUnit(m.width * v.scale), units: unitsNow() });
     // regional maps made from this one
@@ -870,6 +880,11 @@ export function MapView({ meta, tool, brush, showGrid, onShowGrid, hillshade, sm
       onBattleRef.current(m.x, m.y);
       return;
     }
+    if (tl === "reveal") {
+      revealCtl.down(m);
+      drag.current = { mode: "reveal", sx: p.x, sy: p.y, ox: v.ox, oy: v.oy, lastX: m.x, lastY: m.y };
+      return;
+    }
     if (tl === "cityhere") {
       // a town's marker gives its own spot and kind (the size follows it); anywhere else is just a spot
       const hit = hitTest(hitsRef.current, p.x, p.y), pl = hit?.kind === "place" ? featuresRef.current?.places.find((q) => q.id === hit.id) : undefined;
@@ -1009,6 +1024,7 @@ export function MapView({ meta, tool, brush, showGrid, onShowGrid, hillshade, sm
     const d = drag.current;
     if (d?.mode === "realm") { realmCtl.move(m); requestDraw(); return; }
     if (d?.mode === "biome") { groundCtl.move(m); requestDraw(); return; }
+    if (d?.mode === "reveal") { revealCtl.move(m); return; }
     if (d?.mode === "trace") { traceCtl.move(m); return; }
     if (optsRef.current.tool === "river") waterHover.current = !d && riverRef.current.mode === "name" ? pickAt(m.x, m.y) : null;
     if (optsRef.current.tool === "measure" && !d) measureCtl.move(m);
@@ -1056,6 +1072,7 @@ export function MapView({ meta, tool, brush, showGrid, onShowGrid, hillshade, sm
     if (d?.mode === "trace") { drag.current = null; traceCtl.up(); return; }
     if (d?.mode === "realm") { drag.current = null; realmCtl.up(); requestDraw(); return; }
     if (d?.mode === "biome") { drag.current = null; groundCtl.up(); requestDraw(); return; }
+    if (d?.mode === "reveal") { drag.current = null; const pp = pointer.current; revealCtl.up(pp ? toMap(pp.x, pp.y) : null, 4 / viewRef.current.scale); return; }
     if (d?.mode === "brush") store.send({ t: "txn_end" });
     if (d?.mode === "pan" && d.pick && optsRef.current.tool === "select") {
       const pp = pointer.current;
@@ -1245,7 +1262,7 @@ export function MapView({ meta, tool, brush, showGrid, onShowGrid, hillshade, sm
 
   const cursor = traceMode === "move" && features.trace ? "move" : traceMode && features.trace ? "crosshair"
     : spaceDown || tool === "pan" ? (drag.current?.mode === "pan" ? "grabbing" : "grab")
-    : tool === "select" ? "default" : tool === "river" ? "pointer" : tool === "measure" || tool === "place" || tool === "label" || tool === "region" || tool === "detail" || tool === "area" || tool === "line" || tool === "battlehere" || tool === "cityhere" ? "crosshair" : "none";
+    : tool === "select" ? "default" : tool === "river" ? "pointer" : tool === "measure" || tool === "place" || tool === "label" || tool === "region" || tool === "detail" || tool === "area" || tool === "line" || tool === "battlehere" || tool === "cityhere" || tool === "reveal" ? "crosshair" : "none";
 
   return (
     <div className="mapview-col">
@@ -1299,6 +1316,7 @@ export function MapView({ meta, tool, brush, showGrid, onShowGrid, hillshade, sm
         {meta && <> · {+fromKm(meta.kmPerPx, units).toFixed(3)} {distUnit(units)}/px · {Math.round(fromKm(meta.width * meta.kmPerPx, units)).toLocaleString()} {distUnit(units)} across</>}
       </>}
     >
+      <button onClick={() => void openPlayerScreen()} title="Open the player screen: a window for a TV or second screen that shows the players this map (with the fog on, only what you reveal with the Reveal tool)" data-testid="bar-player-screen"><span aria-hidden="true">▣</span><span className="bar-word"> Player screen</span></button>
       <button onClick={() => setExportOpen(true)} title="Export the map as a PNG, or tiles for very large sizes" data-testid="export-button">⤓ Export</button>
     </StatusBar>
     </div>

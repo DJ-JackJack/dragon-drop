@@ -1384,6 +1384,57 @@ try {
     await page.getByTestId("measure-result").getByText("Click to start a route").waitFor({ timeout: 5000 });
   }
 
+  // The player screen on a world map (overland travel): the ruler's route goes on it, the Reveal tool shows the land along that route (the fog comes on with it),
+  // and the player screen's own page draws the map, mostly dark, with the route on it
+  {
+    await page.bringToFront();
+    await page.getByRole("button", { name: "Ruler", exact: true }).click();
+    const rb = await page.locator('[data-testid="map-canvas"]').boundingBox();
+    await page.mouse.click(rb.x + rb.width * 0.4, rb.y + rb.height * 0.45);
+    await page.mouse.click(rb.x + rb.width * 0.6, rb.y + rb.height * 0.55);
+    await page.keyboard.press("Enter");
+    await page.getByTestId("measure-to-players").click();
+    await page.getByTestId("player-route-note").getByText(/a route of [\d.,]+ mi/).waitFor({ timeout: 5000 });
+    await page.getByRole("button", { name: "Reveal", exact: true }).click();
+    await page.getByTestId("reveal-route").click();
+    await page.getByTestId("history").getByText("Reveal along the route").first().waitFor({ timeout: 10000 });
+    if (!(await page.getByTestId("reveal-fog").isChecked())) fail("revealing on a world map should turn the fog on");
+    const playerContext = await browser.newContext({ viewport: { width: 1280, height: 720 } });
+    const players = await playerContext.newPage();
+    await players.goto(`http://localhost:${port}/?t=${key}`);
+    const pictureLoaded = players.waitForResponse((r) => r.url().includes("/api/player.jpg") && r.status() === 200, { timeout: 60000 });
+    await players.goto(`http://localhost:${port}/?player=1`);
+    await players.getByTestId("player-screen").waitFor({ timeout: 15000 });
+    await pictureLoaded;
+    await players.locator(".player-wait").waitFor({ state: "detached", timeout: 20000 });
+    await players.waitForTimeout(500);
+    const shown = await players.evaluate(() => {
+      const c = document.querySelector('[data-testid="player-canvas"]');
+      const d = c.getContext("2d").getImageData(0, 0, c.width, c.height).data;
+      // (the middle of the screen, where the route is: the land beside it, not the route itself, nor the fog's soft edge at the map's borders)
+      let lit = 0, red = 0, n = 0;
+      for (let y = Math.round(c.height * 0.2); y < c.height * 0.8; y += 3) for (let x = Math.round(c.width * 0.2); x < c.width * 0.8; x += 3) {
+        const i = (y * c.width + x) * 4, isRed = d[i] > 150 && d[i + 1] < 90 && d[i + 2] < 80;
+        n++;
+        if (isRed) red++; else if (d[i] + d[i + 1] + d[i + 2] > 90 && !(d[i] > 200 && d[i + 1] > 200 && d[i + 2] > 200)) lit++;
+      }
+      return { lit: lit / n, red };
+    });
+    // (the land along the route shows, with the route drawn in red; most of the map stays dark)
+    if (!(shown.lit > 0.003 && shown.lit < 0.6)) fail(`the world map's player screen should show the land along the route and little else (lit share ${shown.lit})`);
+    if (!shown.red) fail("the player screen should draw the route the DM sent");
+    await players.screenshot({ path: path.join(shots, "e2e-1x-world-player-screen.png") });
+    await playerContext.close();
+    await page.getByTestId("player-route-hide").click();
+    await page.getByTestId("player-route-note").waitFor({ state: "detached", timeout: 5000 });
+    // (the reveals and the fog undone, so the map below is as it was)
+    await page.getByRole("button", { name: /Undo/ }).click();
+    await page.getByRole("button", { name: /Undo/ }).click();
+    await page.waitForFunction(() => !document.querySelector('[data-testid="reveal-fog"]')?.checked, null, { timeout: 10000 });
+    await page.getByRole("button", { name: "Ruler", exact: true }).click();
+    await page.keyboard.press("Escape");
+  }
+
   // Selecting: drag an area (rectangle, circle, freehand), click for a point, see the bar and the gold outline, lock and unlock, Esc clears; the server shares it with Claude
   {
     await page.bringToFront();

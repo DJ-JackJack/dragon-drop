@@ -2,7 +2,7 @@
 import type { BuildingKind, CityLabelKind, CityWallKind, Features, FeaturesPatch, LandBrushMode, MapBuilding, MapCityWall, MapDistrict, MapLabel, MapLandform, MapStreet, MapTrees, RoofStyle, StreetKind, TreeGroup, TreeSpecies } from "@mapmaker/core";
 import { store } from "./store.ts";
 
-export type CityTool = "pan" | "select" | "measure" | "building" | "outline" | "street" | "citywall" | "ground" | "hills" | "citywater" | "trees" | "citylabel" | "district" | "citybattle";
+export type CityTool = "pan" | "select" | "measure" | "building" | "outline" | "street" | "citywall" | "ground" | "hills" | "citywater" | "trees" | "citylabel" | "district" | "citybattle" | "reveal";
 
 /** The Land tool's shapes: a hill (a click, or a drag for its size), a ridge or valley (points along it), a plateau or hollow (an outline), a slope (a drag from low to high). */
 export type LandShape = "hill" | "ridge" | "valley" | "plateau" | "hollow" | "slope";
@@ -91,6 +91,7 @@ export const CITY_TOOL_GROUPS: { name: string; tools: { id: CityTool; label: str
   { name: "More", tools: [
     { id: "citylabel", label: "Name", key: "N", tip: "Click a street, building or wall to name it; click open ground to write a name there (a district, water, a landmark)" },
     { id: "district", label: "District", key: "D", tip: "Click the corners of a district (a quarter or ward); click the first corner, double-click or press Enter to finish, then name it" },
+    { id: "reveal", label: "Reveal", key: "", tip: "For the player screen: drag an area or a circle to show it to the players, or hide one again; reveal the streets along the ruler's route (no key)" },
     { id: "citybattle", label: "Battlemap here", key: "M", tip: "Click a spot for a battlemap of 30 x 20 squares round it (as on the world map), or drag a box round the place of a fight: a battlemap of it opens, with its buildings as walls, doors and roofs" },
   ] },
 ];

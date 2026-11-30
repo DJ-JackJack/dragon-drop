@@ -15,7 +15,6 @@ import { LEVEL_TOOLS } from "./levelTools.ts";
 import { ROOF_TOOLS } from "./roofTools.ts";
 import { PREFAB_TOOLS } from "./prefabTools.ts";
 import { GENERATOR_TOOLS } from "./generatorTools.ts";
-import { REVEAL_TOOLS } from "./revealTools.ts";
 import { OBJECT_LAYER_TOOLS } from "./objectLayerTools.ts";
 import { PATH_TOOLS } from "./pathTools.ts";
 import { traceOverlay } from "./traceTools.ts";
@@ -659,7 +658,6 @@ export const BATTLE_TOOLS = [
   ...PATH_TOOLS,
   ...PREFAB_TOOLS,
   GENERATOR_TOOLS[0],
-  ...REVEAL_TOOLS,
   ...OBJECT_LAYER_TOOLS,
 ] as const;
 

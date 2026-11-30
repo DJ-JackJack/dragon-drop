@@ -33,6 +33,8 @@ import { CityExportDialog } from "./cityExport.tsx";
 import { StatusBar, zoomPercent } from "./StatusBar.tsx";
 import { focusBus, viewForBox } from "./focusBus.ts";
 import { cityLength, measureCtl } from "./measure.ts";
+import { drawFog, drawRevealOutlines, openPlayerScreen } from "./fogDraw.ts";
+import { revealCtl } from "./revealUi.tsx";
 import { armItemsPaste, getClip, itemsCopied, setClip, unstack } from "./clipboard.ts";
 
 type Pt = [number, number];
@@ -46,7 +48,7 @@ interface Props { meta: MapMeta | null; features: Features; ui: CityUi; onUi: (p
 export interface CityPaintTarget { ctx: CanvasRenderingContext2D; v: View; W: number; H: number; names: boolean; contours: boolean; /** Leave out GM-only names (secrets.ts). */ players?: boolean; /** The names' size setting (1 when absent). */ labelScale?: number }
 
 type Drag = {
-  mode: "pan" | "trace" | "move" | "marquee" | "rect" | "brush" | "sculpt" | "hill" | "slope" | "reader" | "battlebox";
+  mode: "pan" | "trace" | "move" | "marquee" | "rect" | "brush" | "sculpt" | "hill" | "slope" | "reader" | "battlebox" | "reveal";
   sx: number; sy: number; ox: number; oy: number;
   /** Where it started, in metres. */
   ax: number; ay: number;
@@ -167,8 +169,9 @@ export function CityView({ meta, features, ui, onUi, labelScale = 1 }: Props) {
   useEffect(() => {
     traceCtl.redraw = requestDraw;
     compareCtl.redraw = requestDraw;
+    revealCtl.redraw = requestDraw;
     const off = traceCtl.subscribe(requestDraw);
-    return () => { off(); if (traceCtl.redraw === requestDraw) traceCtl.redraw = () => {}; if (compareCtl.redraw === requestDraw) compareCtl.redraw = () => {}; };
+    return () => { off(); if (traceCtl.redraw === requestDraw) traceCtl.redraw = () => {}; if (compareCtl.redraw === requestDraw) compareCtl.redraw = () => {}; if (revealCtl.redraw === requestDraw) revealCtl.redraw = null; };
   }, [requestDraw]);
   const traceMode = useSyncExternalStore(traceCtl.subscribe, () => traceCtl.state.mode);
   // the picture reader's marks redraw the view as they change
@@ -578,6 +581,9 @@ export function CityView({ meta, features, ui, onUi, labelScale = 1 }: Props) {
     // the landforms: shown while the Land tool is in use, and the selected one always
     if (o.tool === "hills" || (f.land ?? []).some((l) => sel.has(l.id))) drawLand(ctx, v, (f.land ?? []).filter((l) => o.tool === "hills" || sel.has(l.id)), sel, dx, dy);
 
+    // the player screen's fog, faintly: what the players can't see (and the reveals' outlines and the drag while revealing)
+    if (!target && m?.fog) drawFog(ctx, f.reveals, v, W, H, o.tool === "reveal" ? 0.55 : 0.35, Math.max(2, Math.min(W, H) * 0.006));
+    if (!target && o.tool === "reveal") { drawRevealOutlines(ctx, f.reveals, v); revealCtl.draw(ctx, v); }
     drawTools(ctx, v, o, W, H);
     if (readerCtl.state.on) drawReader(ctx, v);
     // the scale bar
@@ -1381,6 +1387,7 @@ export function CityView({ meta, features, ui, onUi, labelScale = 1 }: Props) {
       return;
     }
     if (o.tool === "building") { drag.current = { mode: "rect", ...base }; return; }
+    if (o.tool === "reveal") { revealCtl.down(q); drag.current = { mode: "reveal", ...base }; return; }
     if (o.tool === "citybattle") { drag.current = { mode: "battlebox", ...base }; return; }
     const dbl = (() => { const lc = lastClick.current, now = performance.now(); const d = !!lc && now - lc.t < 400 && Math.hypot(p.x - lc.x, p.y - lc.y) < 8; lastClick.current = { t: now, x: p.x, y: p.y }; return d; })();
     if (o.tool === "outline") {
@@ -1468,6 +1475,7 @@ export function CityView({ meta, features, ui, onUi, labelScale = 1 }: Props) {
     const d = drag.current;
     if (d?.mode === "trace") { traceCtl.move(q); return; }
     if (d?.mode === "reader") { readerCtl.dragTo(q.x, q.y); return; }
+    if (d?.mode === "reveal") { revealCtl.move(q); return; }
     if (uiRef.current.tool === "measure" && !d) { measureCtl.move(q); requestDraw(); }
     if (d?.mode === "pan") viewRef.current = { ...viewRef.current, ox: d.ox + p.x - d.sx, oy: d.oy + p.y - d.sy };
     else if (d?.mode === "move" && moving.current) { if (Math.hypot(p.x - d.sx, p.y - d.sy) > 4 || moving.current.dx || moving.current.dy) moving.current = { ...moving.current, dx: q.x - d.ax, dy: q.y - d.ay }; }
@@ -1483,6 +1491,7 @@ export function CityView({ meta, features, ui, onUi, labelScale = 1 }: Props) {
     drag.current = null;
     if (d?.mode === "trace") { traceCtl.up(); return; }
     if (d?.mode === "reader") { readerCtl.dragEnd(); requestDraw(); return; }
+    if (d?.mode === "reveal") { revealCtl.up(p ? toM(p.x, p.y) : null, 4 / viewRef.current.scale); return; }
     if (d?.mode === "brush") store.send({ t: "txn_end" });
     if (d?.mode === "sculpt") finishLandStroke();
     if (d?.mode === "move") {
@@ -1562,6 +1571,7 @@ export function CityView({ meta, features, ui, onUi, labelScale = 1 }: Props) {
         {hover && <> · {counts}</>}
       </>}
     >
+      <button onClick={() => void openPlayerScreen()} title="Open the player screen: a window for a TV or second screen that shows the players this map (with the fog on, only what you reveal with the Reveal tool)" data-testid="bar-player-screen"><span aria-hidden="true">▣</span><span className="bar-word"> Player screen</span></button>
       <button onClick={() => setExportOpen(true)} title="Export the settlement as a picture (PNG), or tiles for very large sizes" data-testid="export-button">⤓ Export</button>
     </StatusBar>
     </div>

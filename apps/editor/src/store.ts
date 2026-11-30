@@ -75,6 +75,8 @@ export interface AppState {
   generated: { what: GenerateRequest["what"]; seed: number; summary: string; busy: boolean } | null;
   /** What the player screen shows: a part of the battlemap the DM chose (squares), or all of it (null). */
   playerRect: { x: number; y: number; w: number; h: number } | null;
+  /** The route on the player screen (the ruler's, sent by the DM), or none. */
+  playerRoute: { points: [number, number][]; label: string } | null;
 }
 
 function loadUnitsPref(): Units {
@@ -90,7 +92,7 @@ const initial: AppState = {
   chat: [], chatSettings: { model: "claude-opus-5-5", effort: "medium" }, chatBusy: false, usage: emptyUsage(),
   apiKeyConfigured: false, error: null, savedAt: 0, storedAt: 0, changedAt: 0, saveFailed: false, checkpoints: [], derivedVersion: 0, features: { places: [], labels: [] }, levels: null, claude: "unknown",
   selection: null, selectionLock: false, lockPref: loadLockPref(), pictureNote: null, groundBusy: false, traceCompare: { busy: false, result: null, metric: "roofs", shown: false, at: 0 }, water: null, carving: false, waterBusy: false, asks: [], allowAll: null, unitsPref: loadUnitsPref(),
-  prefabs: null, prefabsSkipped: [], prefabAsk: null, prefabSaved: null, generated: null, playerRect: null,
+  prefabs: null, prefabsSkipped: [], prefabAsk: null, prefabSaved: null, generated: null, playerRect: null, playerRoute: null,
 };
 
 /** The most pictures added in one go (a whole folder dropped by mistake shouldn't start hundreds of uploads). */
@@ -475,6 +477,9 @@ class Store {
         break;
       case "player_view":
         this.set({ playerRect: m.rect });
+        break;
+      case "player_route":
+        this.set({ playerRoute: m.route });
         break;
       case "generated":
         this.set({ generated: { what: m.what, seed: m.seed, summary: m.summary, busy: false }, pictureNote: { text: `Made ${m.summary} (seed ${m.seed}: the same seed makes it again). Undo takes it back.`, busy: false, at: Date.now(), ms: 9000 } });

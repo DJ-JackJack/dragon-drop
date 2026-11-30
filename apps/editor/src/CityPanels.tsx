@@ -11,6 +11,7 @@ import { LABEL_SIZE_MIN, LABEL_SIZE_MAX, NameSizeSlider } from "./NameSize.tsx";
 import { GroundPanel } from "./GroundPanel.tsx";
 import { CITY_TOOL_DEFS, type CityUi, type LandShape, isLandBrush, landName, removeSelected, selectedOf, sendCityFeatures } from "./cityUi.ts";
 import { WATER_MODES } from "./cityWaterUi.ts";
+import { REVEAL_HINT, RevealToolBar, RouteToPlayers } from "./revealUi.tsx";
 import { MEASURE_HINT, cityLength, measureCtl, useMeasure } from "./measure.ts";
 import { GmOnlyBox } from "./GmOnly.tsx";
 import { MapUnitsChoice, unitsNow } from "./units.tsx";
@@ -67,12 +68,16 @@ export function CityToolBar({ ui, onUi }: { ui: CityUi; onUi: (p: Partial<CityUi
   const have = roofs.pools?.[ui.roof]?.length ?? 0;
   const ground = MATERIALS[ui.material];
   return (
-    <ToolBar tool={{ id: ui.tool, name: CITY_TOOL_DEFS.find((t) => t.id === ui.tool)?.label ?? ui.tool }} hint={ui.tool === "hills" ? [...LAND_BRUSHES, ...LAND_MODES].find((m) => m.id === ui.landMode)?.hint : ui.tool === "citywater" ? WATER_MODES.find((m) => m.id === ui.waterMode)?.hint : ui.tool === "trees" ? TREE_KINDS.find((k) => k.id === ui.treeKind)?.hint : ui.tool === "measure" ? MEASURE_HINT : HINTS[ui.tool]}>
+    <ToolBar tool={{ id: ui.tool, name: CITY_TOOL_DEFS.find((t) => t.id === ui.tool)?.label ?? ui.tool }} hint={ui.tool === "hills" ? [...LAND_BRUSHES, ...LAND_MODES].find((m) => m.id === ui.landMode)?.hint : ui.tool === "citywater" ? WATER_MODES.find((m) => m.id === ui.waterMode)?.hint : ui.tool === "reveal" ? REVEAL_HINT : ui.tool === "trees" ? TREE_KINDS.find((k) => k.id === ui.treeKind)?.hint : ui.tool === "measure" ? MEASURE_HINT : HINTS[ui.tool]}>
       {ui.tool === "measure" && (
-        <span className="measure-result" data-testid="measure-result">
-          {walked ? <><b>{cityLength(walked.metres, unitsNow())}</b> · about {Math.max(1, Math.round(walked.walkMinutes))} minute{Math.round(walked.walkMinutes) > 1 ? "s" : ""} on foot</> : "Click to start measuring"}
-        </span>
+        <>
+          <span className="measure-result" data-testid="measure-result">
+            {walked ? <><b>{cityLength(walked.metres, unitsNow())}</b> · about {Math.max(1, Math.round(walked.walkMinutes))} minute{Math.round(walked.walkMinutes) > 1 ? "s" : ""} on foot</> : "Click to start measuring"}
+          </span>
+          <RouteToPlayers />
+        </>
       )}
+      {ui.tool === "reveal" && <RevealToolBar />}
       {building && (
         <>
           <div className="seg" role="group" aria-label="Roof look" data-testid="city-roofs">
