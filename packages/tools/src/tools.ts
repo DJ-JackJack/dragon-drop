@@ -10,7 +10,7 @@ import {
   isBattle, isCity, routeWaypoints, sketchToHeights, textWidth, LAKE_AMOUNTS, type LakeAmount, type RoofStyle, type StreetKind,
   WIND_NAMES, type WindName, findStraits, findOuterCoasts, type StraitsResult,
   RIVER_SIZE_SHARE, type HydroSummary, type RiverSize, type RiverSource, landCellNear, resolveRiverSources,
-  type RoofPools, type BattleExportFormat, GROUND_INFO, PAINTABLE_GROUNDS, PLACE_KINDS, PLACE_TYPE_IDS, type Selection, type ViewInfo, cleanSelection, describeSelection, selectionFocusRect, selectionReport, selectionShape,
+  type RoofPools, type BattleExportFormat, GROUND_INFO, PAINTABLE_GROUNDS, PLACE_KINDS, PLACE_TYPE_IDS, type Selection, type ViewInfo, cleanSelection, describeSelection, selectionFocusRect, selectionReport, selectionShape, cityLineFacts, landAt,
   type LakeShape, type NamedWater, type RiverNet, type LinkedMap, COPYABLE, copyFeaturesFrom, copyHeightsFrom, heightsFromState, mapTransform,
   MAX_SMOOTH_REACH_PX, TRAVEL_MODES, type TravelModeId, battleRoute, battleSpec, cityRoute, describeRoute, surveyRoute, travelEstimates,
   cleanNameSize, type Units, DEFAULT_UNITS, unitsFor, fmtTable, fmtLenBoth, tidy,
@@ -1485,13 +1485,23 @@ export const TOOLS = [
   define({
     name: "get_selection",
     description:
-      "What the DM has selected in the editor right now (a point, an area, or one place, label, line, climate region or river source), with the facts about it: its shape and bounds in map px and in km and miles, elevation, climate, rivers, lakes and the features inside it, whether your edits are locked to it, and what part of the map the DM is looking at. " +
-      "Call this first whenever the DM says \"this\", \"here\", \"this area\", \"the selected ...\" or gives an instruction without saying where.",
+      "What the DM has selected in the editor right now (a point, an area, a line drawn point by point, or one place, label, line, climate region or river source), with the facts about it: its shape and bounds in map px and in km and miles, elevation, climate, rivers, lakes and the features inside it, whether your edits are locked to it, and what part of the map the DM is looking at. " +
+      "A line means \"along here\": what lies along it is reported (heights, sea, lakes, rivers met, the ground, places near, roads crossed), and the DM usually wants something built on it (a mountain range: add_mountain_range with its points, heights_m and widths_px; a river: draw_river; a road: add_line). " +
+      "On a settlement (metres) a line reports heights, water, streets and walls crossed and buildings in the way (a street: add_streets; a wall: add_city_walls; a river: add_city_river; a ridge or valley: shape_land). " +
+      "Call this first whenever the DM says \"this\", \"here\", \"this area\", \"along this line\", \"the selected ...\" or gives an instruction without saying where.",
     schema: z.object({}),
     async run(ctx) {
       const st = ctx.selection?.();
       if (!st) return fail("The editor's selection isn't available in this session.");
       const doc = ctx.session().doc;
+      if (isBattle(doc)) return fail("Selections are made on world maps and settlements.");
+      if (isCity(doc)) {
+        const sel = st.selection;
+        if (!sel) return json({ selected: false, note: "Nothing is selected. On a settlement the DM draws a line with the Line tool (or points at a spot); ask them, or ask where." });
+        if (sel.kind === "line") return json({ selected: true, kind: "line", description: describeSelection(sel, doc.features, 0.001), units: "metres from the settlement's top-left corner", line: cityLineFacts(doc, sel.points) });
+        if (sel.kind === "point") return json({ selected: true, kind: "point", at: [sel.x, sel.y], units: "metres from the settlement's top-left corner", ...landAt(doc, sel.x, sel.y) });
+        return json({ selected: false, note: "On a settlement only a line or a point can be selected." });
+      }
       const view = st.view ? { x: st.view.rect.x, y: st.view.rect.y, w: st.view.rect.w, h: st.view.rect.h, zoom: st.view.zoom, note: "the part of the map the DM is looking at (map px); zoom is screen px per map px" } : null;
       if (!st.selection) return json({ selected: false, view, note: "Nothing is selected. If the DM means a particular place, ask them to select it (Select tool: click a place or drag an area), or ask where; the view above is what they are looking at." });
       let derived = null;
@@ -1855,7 +1865,7 @@ const WORLD_ONLY = new Set([
   "list_labels", "add_climate_region", "update_climate_region", "remove_climate_region", "list_climate_regions", "set_map_furniture", "set_grid", "route_road",
   "add_line", "update_line", "remove_line", "list_lines", "export_gazetteer", "find_straits", "add_strait_reefs", "add_coast_reefs",
   "add_river_source", "update_river_source", "remove_river_source", "list_river_sources", "check_hydrology",
-  "get_selection", "select_area", "clear_selection", "restore_area", "copy_from_map", ...WATER_TOOL_NAMES, ...REALM_TOOL_NAMES, ...GROUND_TOOL_NAMES,
+  "select_area", "clear_selection", "restore_area", "copy_from_map", ...WATER_TOOL_NAMES, ...REALM_TOOL_NAMES, ...GROUND_TOOL_NAMES,
 ]);
 const CITY_ONLY = new Set([...CITY_TOOL_NAMES.filter((n) => n !== "create_city" && n !== "create_city_here"), ...CITY_LAND_TOOL_NAMES, ...CITY_PLAN_TOOL_NAMES, ...CITY_WALL_TOOL_NAMES, ...CITY_NAME_TOOL_NAMES]);
 const BATTLE_ONLY = new Set([...BATTLE_TOOLS.map((t) => t.name).filter((n) => n !== "create_battlemap" && n !== "create_battlemap_here"), ...ASSET_BATTLE_TOOL_NAMES]);

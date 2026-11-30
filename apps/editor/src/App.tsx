@@ -24,6 +24,7 @@ import type { WaterPick } from "./waterUi.ts";
 import type { RiverSize } from "@mapmaker/core";
 import { type AreaShape, type Brush, type Tool, MapView, worldViewBox } from "./MapView.tsx";
 import { PlayerScreenBox } from "./revealUi.tsx";
+import { cityLineActions, worldLineActions } from "./lineUi.ts";
 import { type ToolDef, TOOL_GROUPS } from "./toolDefs.ts";
 import { ShortcutHelp } from "./ShortcutHelp.tsx";
 import { SelectionBar } from "./SelectionBar.tsx";
@@ -112,6 +113,7 @@ export function App() {
     if (kind) { setPendingId(null); store.setSelection({ kind: "feature", featureKind: kind, id: pendingId }); }
   }, [s.features, pendingId]);
   const onArea = useCallback((shape: SelectableShape) => { setPendingId(null); store.setSelection({ kind: "area", shape }); }, []);
+  const onLine = useCallback((points: [number, number][]) => { setPendingId(null); store.setSelection({ kind: "line", points }); }, []);
   const onPoint = useCallback((x: number, y: number) => {
     const m = store.getState().meta;
     if (!m || x < 0 || y < 0 || x > m.width || y > m.height) return;
@@ -339,7 +341,13 @@ export function App() {
           <ToolRail groups={TOOL_GROUPS} active={tool} onPick={(id) => setTool(id as Tool)} names={railNames} onNames={toggleRailNames} />
         )}
         {isCity ? (
-          <CityView meta={s.meta} features={s.features} ui={cui} onUi={onCui} labelScale={labelSize} />
+          <CityView meta={s.meta} features={s.features} ui={cui} onUi={onCui} labelScale={labelSize}>
+            <SelectionBar
+              selection={s.selection} lock={false} lockPref={false} features={s.features} kmPerPx={0.001}
+              canAsk={!!desktop} onClear={clearSelection} onLockPref={() => {}} onAsk={onAsk}
+              actions={s.selection?.kind === "line" && s.meta?.city ? cityLineActions(s.meta.city, s.selection.points) : undefined}
+            />
+          </CityView>
         ) : isBattle ? (
           <BattleView meta={s.meta} features={s.features} levels={s.levels} ui={bui} onUi={onBui} />
         ) : (
@@ -347,12 +355,13 @@ export function App() {
           meta={s.meta} tool={tool} brush={brush} showGrid={showGrid} onShowGrid={() => setShowGrid((g) => !g)} hillshade={hillshade} smooth={smooth} labelScale={labelSize} showRivers={showRivers}
           features={s.features} selectedId={selectedId} onSelect={onSelect} placeType={placeType} labelKind={labelKind} showRegions={showRegions} showLabels={showLabels} showMarkers={showMarkers} showRealms={showRealms}
           lineKind={lineKind} lineAuto={lineAuto} onRouting={onRouting} childMaps={childMaps} onDetailArea={onDetailArea} onBattleHere={onBattleHere} onCityHere={onCityHere}
-          selection={s.selection} selectionLock={s.selectionLock} areaShape={areaShape} onArea={onArea} onPoint={onPoint}
+          selection={s.selection} selectionLock={s.selectionLock} areaShape={areaShape} onArea={onArea} onLine={onLine} onPoint={onPoint}
           water={s.water} riverMode={riverMode} riverSize={riverSize} onWaterPick={onWaterPick}
         >
           <SelectionBar
             selection={s.selection} lock={s.selectionLock} lockPref={s.lockPref} features={s.features} kmPerPx={s.meta?.kmPerPx ?? 1}
             canAsk={!!desktop} onClear={clearSelection} onLockPref={(on) => store.setLockPref(on)} onAsk={onAsk}
+            actions={s.selection?.kind === "line" && s.meta ? worldLineActions(s.meta, s.selection.points) : undefined}
           />
         </MapView>
         )}

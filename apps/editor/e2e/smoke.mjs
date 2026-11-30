@@ -1435,6 +1435,25 @@ try {
     await page.keyboard.press("Escape");
   }
 
+  // A line for "along here": the Select area tool's Line, clicked point by point and finished with a double-click; the selection bar says what it is and makes a
+  // mountain range along it (one undo step, taken back)
+  {
+    await page.bringToFront();
+    await page.getByRole("button", { name: "Select area", exact: true }).click();
+    await page.getByTestId("area-line").click();
+    const rb = await page.locator('[data-testid="map-canvas"]').boundingBox();
+    await page.mouse.click(rb.x + rb.width * 0.35, rb.y + rb.height * 0.5);
+    await page.mouse.click(rb.x + rb.width * 0.5, rb.y + rb.height * 0.45);
+    await page.mouse.dblclick(rb.x + rb.width * 0.65, rb.y + rb.height * 0.5);
+    await page.getByTestId("selection-text").getByText(/a line of 3 points, [\d,]+ km/).waitFor({ timeout: 5000 });
+    await page.getByTestId("selection-make-range").click();
+    await page.getByTestId("history").getByText("Mountain range along the line").first().waitFor({ timeout: 10000 });
+    await page.getByTestId("selection-bar").waitFor({ state: "detached", timeout: 5000 });
+    await page.getByRole("button", { name: /Undo/ }).click();
+    await page.getByTestId("history").getByText("Mountain range along the line").first().waitFor({ state: "detached", timeout: 10000 }).catch(() => {});
+    await page.getByTestId("area-rect").click();
+  }
+
   // Selecting: drag an area (rectangle, circle, freehand), click for a point, see the bar and the gold outline, lock and unlock, Esc clears; the server shares it with Claude
   {
     await page.bringToFront();
@@ -1645,6 +1664,15 @@ try {
     await page.getByTestId("history").getByText("Fill a hollow with water").first().waitFor({ timeout: 10000 });
     await page.mouse.move(cx(540), cy(72));
     await page.getByTestId("city-status").getByText(/water/).waitFor({ timeout: 5000 });
+    // the Line tool: a line clicked out and finished with a double-click is the selection; the selection bar makes a street along it
+    await page.getByTestId("ctool-cityline").click();
+    await page.mouse.click(cx(40), cy(380));
+    await page.mouse.click(cx(200), cy(386));
+    await page.mouse.dblclick(cx(350), cy(380));
+    await page.getByTestId("selection-text").getByText(/a line of 3 points, [\d,]+ m/).waitFor({ timeout: 5000 });
+    await page.getByTestId("selection-make-street").click();
+    await page.getByTestId("history").getByText("Street along the line").first().waitFor({ timeout: 10000 });
+    await status(/3 streets/);
     // trees: a wood (an outline finished by a double-click) and one tree; then a cold climate
     await page.getByTestId("ctool-trees").click(); // (the rail: the keyboard is still in the height box)
     await page.mouse.click(cx(60), cy(40));

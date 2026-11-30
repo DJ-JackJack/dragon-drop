@@ -5,13 +5,14 @@
 import { useEffect, useState } from "react";
 import { forAssistant, useAssistantName } from "./assistantName.ts";
 import { type Features, type Selection, describeSelection, selectionShape } from "@mapmaker/core";
+import type { LineAction } from "./lineUi.ts";
 
 export interface AskResult {
   ok: boolean;
   message: string;
 }
 
-export function SelectionBar({ selection, lock, lockPref, features, kmPerPx, canAsk, onClear, onLockPref, onAsk }: {
+export function SelectionBar({ selection, lock, lockPref, features, kmPerPx, canAsk, onClear, onLockPref, onAsk, actions }: {
   selection: Selection | null;
   lock: boolean;
   lockPref: boolean;
@@ -22,6 +23,8 @@ export function SelectionBar({ selection, lock, lockPref, features, kmPerPx, can
   onClear: () => void;
   onLockPref: (on: boolean) => void;
   onAsk: (text: string, selection: string, locked: boolean) => Promise<AskResult>;
+  /** A line's quick buttons (lineUi.ts): something built along it at once, without the AI. */
+  actions?: LineAction[];
 }) {
   const ai = useAssistantName();
   const [text, setText] = useState("");
@@ -56,6 +59,12 @@ export function SelectionBar({ selection, lock, lockPref, features, kmPerPx, can
           {forAssistant(lock ? "Claude's edits are locked to this area" : "Lock Claude's edits to this area", ai)}
         </label>
       )}
+      {actions?.length ? (
+        <div className="sel-row sel-make" role="group" aria-label="Make something along the line" data-testid="selection-make">
+          <span className="muted">Make it:</span>
+          {actions.map((a) => <button key={a.id} onClick={() => { a.run(); onClear(); }} title={a.title} data-testid={`selection-make-${a.id}`}>{a.label}</button>)}
+        </div>
+      ) : null}
       {canAsk ? (
         <form className="sel-ask" onSubmit={(e) => { e.preventDefault(); void submit(); }}>
           <input

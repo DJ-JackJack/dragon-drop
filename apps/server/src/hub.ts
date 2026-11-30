@@ -160,7 +160,9 @@ export class Hub {
   setSelection(selection: Selection | null, lock: boolean) {
     const op = this.open;
     if (!op) return;
-    if (!isWorld(op.session.doc)) { selection = null; lock = false; }
+    // (a settlement keeps a line or a point, in metres; a battlemap nothing)
+    if (!isWorld(op.session.doc) && !(isCity(op.session.doc) && (selection?.kind === "line" || selection?.kind === "point"))) selection = null;
+    if (!isWorld(op.session.doc)) lock = false;
     const shape = selectionShape(selection, op.session.doc.features);
     this.selection = selection;
     this.selectionLock = lock && !!shape;
@@ -2050,10 +2052,13 @@ export class Hub {
           if (!op) return;
           const doc = op.session.doc;
           if (msg.selection === null) return this.setSelection(null, false);
-          const sel = cleanSelection(msg.selection, doc.meta.width, doc.meta.height);
+          // (a settlement's selection is in metres, and only a point or a line: nothing there is held to an area)
+          const city = isCity(doc) ? doc.meta.city ?? null : null;
+          const sel = cleanSelection(msg.selection, city ? city.widthM : doc.meta.width, city ? city.heightM : doc.meta.height);
           if (!sel) throw new Error("That selection isn't valid.");
+          if (city && sel.kind !== "line" && sel.kind !== "point") throw new Error("On a settlement, draw a line (the Line tool) or point at a spot.");
           if (sel.kind === "feature" && !selectionFeatureExists(sel, doc.features)) throw new Error("That isn't on the map any more.");
-          return this.setSelection(sel, msg.lock === true);
+          return this.setSelection(sel, !city && msg.lock === true);
         }
         case "view": {
           const v = cleanView({ rect: msg.rect, zoom: msg.zoom });

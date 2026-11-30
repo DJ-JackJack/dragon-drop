@@ -1,8 +1,8 @@
 /**
  * What the DM has selected on the map, and what that means for Claude.
  *
- * A selection is a point, an area (rectangle, circle, or a polygon drawn freehand or corner by corner) or one feature (a place, label, line, climate region, river source, or
- * a named river or lake).
+ * A selection is a point, an area (rectangle, circle, or a polygon drawn freehand or corner by corner), a line drawn point by point ("along here": lineSelection.ts) or one
+ * feature (a place, label, line, climate region, river source, or a named river or lake). On a settlement, in metres, only a point or a line.
  * The editor sends it to the server; Claude reads it with `get_selection`, and an area (or a climate region) can also *lock* Claude's edits:
  * while the lock is on, terrain changes Claude makes are clipped to the area (with a soft edge inside it, nothing outside changes) and
  * feature edits outside it are refused. All of that lives here as pure functions so the editor, server and tests share one meaning.
@@ -17,6 +17,7 @@ import { smoothstep } from "./noise.ts";
 import { desertWeight, jungleWeight } from "./painted.ts";
 import { MI_PER_KM } from "./grid.ts";
 import { type Point, type Rect, type Shape, clipRect, pointInPolygon, shapeBounds, signedDistance } from "./geom.ts";
+import { MAX_LINE_POINTS, lineLength, worldLineFacts } from "./lineSelection.ts";
 
 /** "water": a named river or lake (its `WaterName` id). */
 export type SelectedFeatureKind = "place" | "label" | "line" | "region" | "source" | "water";
@@ -25,6 +26,7 @@ export type SelectableShape = Extract<Shape, { type: "rect" | "circle" | "polygo
 export type Selection =
   | { kind: "point"; x: number; y: number }
   | { kind: "area"; shape: SelectableShape }
+  | { kind: "line"; points: Point[] }
   | { kind: "feature"; featureKind: SelectedFeatureKind; id: string };
 
 /** What the DM is looking at in the editor. */
@@ -57,6 +59,16 @@ export function cleanSelection(raw: unknown, W: number, H: number): Selection | 
   if (o.kind === "point") {
     const x = cx(o.x), y = cy(o.y);
     return x === null || y === null ? null : { kind: "point", x, y };
+  }
+  if (o.kind === "line" && Array.isArray(o.points) && o.points.length >= 2 && o.points.length <= MAX_LINE_POINTS) {
+    const pts: Point[] = [];
+    for (const p of o.points) {
+      if (!Array.isArray(p)) return null;
+      const x = cx(p[0]), y = cy(p[1]);
+      if (x === null || y === null) return null;
+      pts.push([x, y]);
+    }
+    return lineLength(pts) > 0 ? { kind: "line", points: pts } : null;
   }
   if (o.kind === "feature") {
     if (!FEATURE_KINDS.includes(o.featureKind as SelectedFeatureKind) || typeof o.id !== "string" || !ID_RE.test(o.id)) return null;
@@ -242,6 +254,7 @@ export function selectionFocusRect(doc: MapDoc, sel: Selection | null): Rect | n
   };
   if (sel.kind === "point") return around(sel.x, sel.y, 200);
   if (sel.kind === "area") return padded(shapeBounds(sel.shape, W, H));
+  if (sel.kind === "line") { const b = shapeBounds({ type: "polygon", points: sel.points }, W, H); return padded({ x: b.x, y: b.y, w: Math.max(b.w, 16), h: Math.max(b.h, 16) }); }
   const key = sel.featureKind;
   if (key === "place") { const p = f?.places.find((x) => x.id === sel.id); return p ? around(p.x, p.y, 200) : null; }
   if (key === "label") { const l = f?.labels.find((x) => x.id === sel.id); return l ? around(l.x, l.y, 200) : null; }
@@ -279,6 +292,8 @@ export interface SelectionReport {
   lakes?: { cells: number; areaKm2: number };
   inside?: { places: { id: string; name: string }[]; labels: { id: string; text: string }[]; lines: { id: string; kind: string; name?: string }[]; regions: { id: string; name: string }[]; sources: { id: string; name?: string; size: string }[] };
   feature?: unknown;
+  /** A line: what lies along it (lineSelection.ts). */
+  line?: unknown;
 }
 
 const r0 = (n: number) => Math.round(n);
@@ -288,6 +303,11 @@ export function describeSelection(sel: Selection | null, f: Features | undefined
   if (!sel) return "nothing selected";
   const km = (px: number) => `${r0(px * kmPerPx).toLocaleString("en-US")} km (${r0(px * kmPerPx * MI_PER_KM).toLocaleString("en-US")} mi)`;
   if (sel.kind === "point") return `the point (${r0(sel.x)}, ${r0(sel.y)})`;
+  if (sel.kind === "line") {
+    const len = lineLength(sel.points) * kmPerPx, [a, b] = [sel.points[0], sel.points[sel.points.length - 1]];
+    const how = len < 2 ? `${r0(len * 1000).toLocaleString("en-US")} m (${r0(len * 3280.84).toLocaleString("en-US")} ft)` : `${r0(len).toLocaleString("en-US")} km (${r0(len * MI_PER_KM).toLocaleString("en-US")} mi)`;
+    return `a line of ${sel.points.length} points, ${how} long, from (${r0(a[0])}, ${r0(a[1])}) to (${r0(b[0])}, ${r0(b[1])})`;
+  }
   if (sel.kind === "area") {
     const s = sel.shape;
     if (s.type === "circle") return `a circle of radius ${r0(s.r)} px (${km(s.r)}) centred at (${r0(s.x)}, ${r0(s.y)})`;
@@ -328,6 +348,7 @@ export function selectionReport(doc: MapDoc, derived: Derived | null, sel: Selec
   const hf = doc.height, f = doc.features;
   const rep: SelectionReport = { kind: sel.kind, description: describeSelection(sel, f, kmPerPx) };
   const mi = (v: number) => Math.round(v * MI_PER_KM);
+  if (sel.kind === "line") { rep.line = worldLineFacts(doc, derived, sel.points); return rep; }
 
   if (sel.kind === "point") {
     const e = Math.round(hf.sample(sel.x, sel.y));

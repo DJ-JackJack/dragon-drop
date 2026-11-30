@@ -35,6 +35,7 @@ import { focusBus, viewForBox } from "./focusBus.ts";
 import { cityLength, measureCtl } from "./measure.ts";
 import { drawFog, drawRevealOutlines, openPlayerScreen } from "./fogDraw.ts";
 import { revealCtl } from "./revealUi.tsx";
+import { drawSelectedLine } from "./lineUi.ts";
 import { armItemsPaste, getClip, itemsCopied, setClip, unstack } from "./clipboard.ts";
 
 type Pt = [number, number];
@@ -42,7 +43,7 @@ interface View { scale: number; ox: number; oy: number } // scale: screen px per
 const MIN_ZOOM = 0.02, MAX_ZOOM = 40;
 const GOLD = "rgba(255, 224, 120, 0.95)";
 
-interface Props { meta: MapMeta | null; features: Features; ui: CityUi; onUi: (p: Partial<CityUi>) => void; /** The Label size setting (1 when absent). */ labelScale?: number }
+interface Props { meta: MapMeta | null; features: Features; ui: CityUi; onUi: (p: Partial<CityUi>) => void; /** The Label size setting (1 when absent). */ labelScale?: number; /** Over the map: the selection bar. */ children?: React.ReactNode }
 
 /** Somewhere else to draw the city: a tile of a picture export, at its own scale, with only the map on it (no selection, tools, trace picture or scale bar). */
 export interface CityPaintTarget { ctx: CanvasRenderingContext2D; v: View; W: number; H: number; names: boolean; contours: boolean; /** Leave out GM-only names (secrets.ts). */ players?: boolean; /** The names' size setting (1 when absent). */ labelScale?: number }
@@ -95,7 +96,7 @@ function slopeOf(pts: Pt[], ridge: [number, number, number, number]): [number, n
   return [cx, cy, nx, ny, hw];
 }
 
-export function CityView({ meta, features, ui, onUi, labelScale = 1 }: Props) {
+export function CityView({ meta, features, ui, onUi, labelScale = 1, children }: Props) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const offRef = useRef<HTMLCanvasElement | null>(null);
@@ -115,8 +116,9 @@ export function CityView({ meta, features, ui, onUi, labelScale = 1 }: Props) {
   const treeDraft = useRef<Pt[] | null>(null);
   /** Corners of a district being clicked out (the District tool). */
   const districtDraft = useRef<Pt[] | null>(null);
-  /** Points of a river's course being clicked out (the Water tool). */
+  /** Points of a river's course being clicked out (the Water tool), or of a line for the AI or the quick buttons (the Line tool). */
   const waterDraft = useRef<Pt[] | null>(null);
+  const lineDraft = useRef<Pt[] | null>(null);
   /**
    * Land being brushed (the Land tool's brushes, core cityLandSculpt.ts): the brushing being made, and the land's heights and shading kept up to date in the boxes brushed,
    * so the picture follows the brush. Kept after letting go (`sent`: the brushing it will be) until the edit comes back.
@@ -177,6 +179,7 @@ export function CityView({ meta, features, ui, onUi, labelScale = 1 }: Props) {
   // the picture reader's marks redraw the view as they change
   const reading = useSyncExternalStore(readerCtl.subscribe, () => readerCtl.state.on);
   const compareView = useSyncExternalStore(store.subscribe, () => store.getState().traceCompare);
+  const selectionNow = useSyncExternalStore(store.subscribe, () => store.getState().selection); // (a line drawn with the Line tool is drawn over the map)
   useEffect(() => readerCtl.subscribe(requestDraw), [requestDraw]);
 
   const infoOf = (b: MapBuilding) => {
@@ -584,6 +587,8 @@ export function CityView({ meta, features, ui, onUi, labelScale = 1 }: Props) {
     // the player screen's fog, faintly: what the players can't see (and the reveals' outlines and the drag while revealing)
     if (!target && m?.fog) drawFog(ctx, f.reveals, v, W, H, o.tool === "reveal" ? 0.55 : 0.35, Math.max(2, Math.min(W, H) * 0.006));
     if (!target && o.tool === "reveal") { drawRevealOutlines(ctx, f.reveals, v); revealCtl.draw(ctx, v); }
+    const selLine = store.getState().selection;
+    if (!target && selLine?.kind === "line") drawSelectedLine(ctx, selLine.points, v);
     drawTools(ctx, v, o, W, H);
     if (readerCtl.state.on) drawReader(ctx, v);
     // the scale bar
@@ -944,6 +949,11 @@ export function CityView({ meta, features, ui, onUi, labelScale = 1 }: Props) {
       if (o.tool === "trees" && o.treeKind === "tree") {
         ctx.beginPath(); ctx.arc(p.x, p.y, Math.max(3, ((o.treeSize || 8) / 2) * v.scale), 0, Math.PI * 2); ctx.strokeStyle = "rgba(255,255,255,0.8)"; ctx.lineWidth = 1.2; ctx.stroke();
       }
+      if (o.tool === "cityline" && lineDraft.current?.length) {
+        const pts = lineDraft.current;
+        line([...pts, [m.x, m.y]], false, GOLD, 2, [6, 4]);
+        for (const [x, y] of pts) { ctx.beginPath(); ctx.arc(px(x), py(y), 3.5, 0, Math.PI * 2); ctx.fillStyle = GOLD; ctx.fill(); }
+      }
       if (o.tool === "citywater" && waterDraft.current?.length) {
         const pts = waterDraft.current;
         ctx.save(); ctx.lineCap = "round"; ctx.lineJoin = "round"; ctx.globalAlpha = 0.55; ctx.strokeStyle = "rgb(70, 120, 160)"; ctx.lineWidth = Math.max(2, o.waterWidth * v.scale);
@@ -1164,6 +1174,13 @@ export function CityView({ meta, features, ui, onUi, labelScale = 1 }: Props) {
     // (should the edit never come back, the picture goes back to the map as it is)
     window.setTimeout(() => { if (liveLand.current === L) { liveLand.current = null; skipGroundKey.current = null; paintGround(null); } }, 15000);
   }
+  /** The Line tool's line, along the points clicked out: the selection (the AI reads it with get_selection; the selection bar's buttons build on it). */
+  function finishLine() {
+    const pts = lineDraft.current;
+    lineDraft.current = null;
+    requestDraw();
+    if (pts && pts.length >= 2) store.setSelection({ kind: "line", points: pts });
+  }
   /** The Water tool's river, along the points clicked out. */
   function finishWater() {
     const pts = waterDraft.current, o = uiRef.current;
@@ -1281,8 +1298,8 @@ export function CityView({ meta, features, ui, onUi, labelScale = 1 }: Props) {
   // the Objects list: bring a thing into view (metres)
   useEffect(() => focusBus.listen((b) => { const w = wrapRef.current; if (!w) return; viewRef.current = viewForBox(viewRef.current, b, w.clientWidth, w.clientHeight, 4, MIN_ZOOM); requestDraw(); }), [requestDraw]);
   useEffect(() => { if (meta && store.heights && fittedFor.current !== meta.id) paintGround(null); }, [meta, paintGround]);
-  useEffect(() => { requestDraw(); }, [features, ui, meta, labelScale, compareView, requestDraw]);
-  useEffect(() => { outline.current = null; streetDraft.current = null; landDraft.current = null; treeDraft.current = null; wallDraft.current = null; districtDraft.current = null; waterDraft.current = null; requestDraw(); }, [ui.tool, ui.landMode, ui.treeKind, ui.waterMode, requestDraw]);
+  useEffect(() => { requestDraw(); }, [features, ui, meta, labelScale, compareView, selectionNow, requestDraw]);
+  useEffect(() => { outline.current = null; streetDraft.current = null; landDraft.current = null; treeDraft.current = null; wallDraft.current = null; districtDraft.current = null; waterDraft.current = null; lineDraft.current = null; requestDraw(); }, [ui.tool, ui.landMode, ui.treeKind, ui.waterMode, requestDraw]);
   // the land or the climate changed: the ground's colours and shading with it
   const groundKey = groundKeyOf(features.land, features.landSculpt, meta?.city);
   useEffect(() => {
@@ -1307,9 +1324,9 @@ export function CityView({ meta, features, ui, onUi, labelScale = 1 }: Props) {
       const o = uiRef.current;
       // the ruler: Enter finishes the route, Escape clears it, Backspace takes back the last point
       if (o.tool === "measure" && measureCtl.key(e)) { e.preventDefault(); requestDraw(); return; }
-      const draft = o.tool === "outline" ? outline : o.tool === "street" ? streetDraft : o.tool === "hills" ? landDraft : o.tool === "trees" ? treeDraft : o.tool === "citywall" ? wallDraft : o.tool === "district" ? districtDraft : o.tool === "citywater" ? waterDraft : null;
+      const draft = o.tool === "outline" ? outline : o.tool === "street" ? streetDraft : o.tool === "hills" ? landDraft : o.tool === "trees" ? treeDraft : o.tool === "citywall" ? wallDraft : o.tool === "district" ? districtDraft : o.tool === "citywater" ? waterDraft : o.tool === "cityline" ? lineDraft : null;
       if (draft?.current) {
-        if (e.key === "Enter") (o.tool === "outline" ? finishOutline : o.tool === "street" ? finishStreet : o.tool === "hills" ? finishLand : o.tool === "citywall" ? () => finishWall(false) : o.tool === "district" ? () => void finishDistrict() : o.tool === "citywater" ? finishWater : finishTrees)();
+        if (e.key === "Enter") (o.tool === "outline" ? finishOutline : o.tool === "street" ? finishStreet : o.tool === "hills" ? finishLand : o.tool === "citywall" ? () => finishWall(false) : o.tool === "district" ? () => void finishDistrict() : o.tool === "citywater" ? finishWater : o.tool === "cityline" ? finishLine : finishTrees)();
         else if (e.key === "Escape") draft.current = null;
         else if (e.key === "Backspace" || e.key === "Delete") { draft.current.pop(); if (!draft.current.length) draft.current = null; }
         else return;
@@ -1326,7 +1343,7 @@ export function CityView({ meta, features, ui, onUi, labelScale = 1 }: Props) {
         if (k === "v") { armItemsPaste("city", pasteClip); return; }
         if (k === "d") { e.preventDefault(); const clip = copyCity(featRef.current, o.selected); if (clip) pasteGroup(clip, 5, 5, "Duplicate"); return; } // (Ctrl+D is "bookmark this page" in a browser)
       }
-      if (e.key === "Escape") { if (drag.current?.mode === "marquee") drag.current = null; onUiRef.current({ selected: [] }); requestDraw(); return; }
+      if (e.key === "Escape") { if (drag.current?.mode === "marquee") drag.current = null; onUiRef.current({ selected: [] }); if (store.getState().selection) store.setSelection(null); requestDraw(); return; }
       const key = e.key.toLowerCase();
       if ((key === "q" || key === "e") && !e.ctrlKey && !e.metaKey && !e.altKey) {
         const deg = key === "e" ? 15 : -15;
@@ -1420,6 +1437,12 @@ export function CityView({ meta, features, ui, onUi, labelScale = 1 }: Props) {
     if (o.tool === "hills" && isLandBrush(o.landMode)) {
       startLandStroke(q.x, q.y);
       drag.current = { mode: "sculpt", ...base };
+      return;
+    }
+    if (o.tool === "cityline") {
+      const pts = lineDraft.current ?? [];
+      if (dbl && pts.length >= 2) finishLine(); else if (!dbl) lineDraft.current = [...pts, [q.x, q.y]];
+      requestDraw();
       return;
     }
     if (o.tool === "citywater") {
@@ -1555,6 +1578,7 @@ export function CityView({ meta, features, ui, onUi, labelScale = 1 }: Props) {
       />
       {exportOpen && meta?.city && <CityExportDialog meta={meta} labelScale={labelScale} names={ui.names} contours={ui.contours} prepare={prepareExport} paint={(t) => draw(t)} onClose={() => setExportOpen(false)} />}
       {meta && <TraceBar trace={features.trace} meta={meta} />}
+      {children}
       {meta && <CompareBar meta={meta} />}
       {(!meta || loadedId !== meta.id) && <div className="mapview-empty">Loading map…</div>}
     </div>

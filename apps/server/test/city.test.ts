@@ -230,11 +230,18 @@ describe("a city is its own kind of map", () => {
     await hub.close();
   });
 
-  it("has no selection or lock, no climate work, and the other kinds of 'make a map from this' refuse it", async () => {
+  it("keeps only a point or a line as its selection, never an area or a lock, does no climate work, and the other kinds of 'make a map from this' refuse it", async () => {
     const { hub } = fresh();
     await ok(hub, "create_city", { name: "Town", width_m: 300, height_m: 200 });
+    const state = hub as unknown as { selection: unknown; selectionLock: boolean };
     hub.setSelection({ kind: "point", x: 5, y: 5 }, true);
-    expect((hub as unknown as { selection: unknown }).selection).toBeNull();
+    expect(state.selection).toEqual({ kind: "point", x: 5, y: 5 });
+    expect(state.selectionLock).toBe(false);
+    hub.setSelection({ kind: "line", points: [[5, 5], [50, 40]] }, true);
+    expect(state.selection).toEqual({ kind: "line", points: [[5, 5], [50, 40]] });
+    hub.setSelection({ kind: "area", shape: { type: "rect", x: 0, y: 0, w: 50, h: 50 } }, true);
+    expect(state.selection).toBeNull();
+    expect(hub.session.editLock).toBeNull();
     await expect(hub.createRegional({ name: "Detail", rect: { x: 0, y: 0, w: 20, h: 20 } })).rejects.toThrow(/Only a world map/);
     await expect(hub.createBattleFromWorld({ name: "Here", x: 10, y: 10 })).rejects.toThrow(/Open a world map first/);
     await hub.close();

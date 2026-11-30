@@ -78,6 +78,7 @@ export * from "./noiseFile.ts";
 export * from "./paintEngine.ts";
 export * from "./hydroSummary.ts";
 export * from "./selection.ts";
+export * from "./lineSelection.ts";
 export * from "./riverPaint.ts";
 export * from "./biomeLook.ts";
 export * from "./lava.ts";

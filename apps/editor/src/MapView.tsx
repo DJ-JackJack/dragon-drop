@@ -32,6 +32,7 @@ import { unitsNow, useMapUnits } from "./units.tsx";
 import { measureCtl, worldLength } from "./measure.ts";
 import { drawFog, drawRevealOutlines, openPlayerScreen } from "./fogDraw.ts";
 import { revealCtl } from "./revealUi.tsx";
+import { drawSelectedLine } from "./lineUi.ts";
 
 export type BrushTool = "raise" | "lower" | "smooth" | "flatten" | "land" | "water";
 /** Most screen px per map px (so a very fine grid can still be inspected). */
@@ -41,7 +42,7 @@ export type Tool = "pan" | "select" | "area" | "measure" | "place" | "label" | "
 /** The part of the world map on screen, in map px (kept as the view draws; the player screen's Show my view sends it). */
 export const worldViewBox: { current: { x: number; y: number; w: number; h: number } | null } = { current: null };
 /** The shape the Select area tool drags out. */
-export type AreaShape = "rect" | "circle" | "free" | "poly";
+export type AreaShape = "rect" | "circle" | "free" | "poly" | "line";
 const isBrush = (t: Tool): t is BrushTool => ["raise", "lower", "smooth", "flatten", "land", "water"].includes(t);
 
 export interface Brush {
@@ -94,6 +95,8 @@ interface Props {
   /** The Select area tool: which shape it drags out, and what it did. */
   areaShape: AreaShape;
   onArea: (shape: SelectableShape) => void;
+  /** A line drawn point by point with the Select area tool's Line ("along here"), in map px. */
+  onLine?: (points: [number, number][]) => void;
   /** A click on bare ground with Select or Select area (map px). */
   onPoint: (x: number, y: number) => void;
   /** Overlays that sit on the map (the selection bar). */
@@ -121,7 +124,7 @@ interface RiverChunk {
   w: number;
 }
 
-export function MapView({ meta, tool, brush, showGrid, onShowGrid, hillshade, smooth, labelScale, showRivers, features, selectedId, onSelect, placeType, labelKind, showRegions, showLabels = true, showMarkers = true, showRealms = true, lineKind, lineAuto, onRouting, childMaps, onDetailArea, onBattleHere, onCityHere, selection, selectionLock, areaShape, onArea, onPoint, children, water = null, riverMode = "add", riverSize = "river", onWaterPick }: Props) {
+export function MapView({ meta, tool, brush, showGrid, onShowGrid, hillshade, smooth, labelScale, showRivers, features, selectedId, onSelect, placeType, labelKind, showRegions, showLabels = true, showMarkers = true, showRealms = true, lineKind, lineAuto, onRouting, childMaps, onDetailArea, onBattleHere, onCityHere, selection, selectionLock, areaShape, onArea, onLine, onPoint, children, water = null, riverMode = "add", riverSize = "river", onWaterPick }: Props) {
   const units = useMapUnits();
   const wrapRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -176,6 +179,8 @@ export function MapView({ meta, tool, brush, showGrid, onShowGrid, hillshade, sm
   selectionRef.current = { selection, lock: selectionLock };
   const onAreaRef = useRef(onArea);
   onAreaRef.current = onArea;
+  const onLineRef = useRef(onLine);
+  onLineRef.current = onLine;
   const onPointRef = useRef(onPoint);
   onPointRef.current = onPoint;
   const viewKey = useRef("");
@@ -515,7 +520,7 @@ export function MapView({ meta, tool, brush, showGrid, onShowGrid, hillshade, sm
       pdr.forEach(([x, y], i) => (i ? ctx.lineTo(v.ox + x * v.scale, v.oy + y * v.scale) : ctx.moveTo(v.ox + x * v.scale, v.oy + y * v.scale)));
       const pq = pointer.current;
       if (pq) ctx.lineTo(pq.x, pq.y);
-      if (pdr.length >= 2) { ctx.fillStyle = "rgba(255, 255, 255, 0.08)"; ctx.fill(); ctx.fillStyle = "rgba(255, 255, 255, 0.95)"; }
+      if (pdr.length >= 2 && optsRef.current.areaShape !== "line") { ctx.fillStyle = "rgba(255, 255, 255, 0.08)"; ctx.fill(); ctx.fillStyle = "rgba(255, 255, 255, 0.95)"; }
       ctx.stroke();
       ctx.setLineDash([]);
       pdr.forEach(([x, y], i) => { ctx.beginPath(); ctx.arc(v.ox + x * v.scale, v.oy + y * v.scale, i === 0 && pdr.length >= 3 ? 5.5 : 3.5, 0, Math.PI * 2); ctx.fill(); });
@@ -910,16 +915,17 @@ export function MapView({ meta, tool, brush, showGrid, onShowGrid, hillshade, sm
       else onSelect(null);
       return;
     }
-    if (tl === "area" && optsRef.current.areaShape === "poly") {
-      // click the corners; a double-click, or a click on the first corner, closes the outline (Enter does too)
+    if (tl === "area" && (optsRef.current.areaShape === "poly" || optsRef.current.areaShape === "line")) {
+      // click the corners; a double-click, or a click on the first corner, closes the outline (Enter does too). A line: click its points; a double-click or Enter ends it
+      const line = optsRef.current.areaShape === "line";
       const pd = polyDraft.current ?? [];
       const [fx, fy] = pd[0] ?? [0, 0];
-      const nearFirst = pd.length >= 3 && Math.hypot((fx - m.x) * v.scale, (fy - m.y) * v.scale) < 10;
+      const nearFirst = !line && pd.length >= 3 && Math.hypot((fx - m.x) * v.scale, (fy - m.y) * v.scale) < 10;
       const lc = lastClick.current, now = performance.now();
       const dbl = !!lc && now - lc.t < 400 && Math.hypot(p.x - lc.x, p.y - lc.y) < 8;
       lastClick.current = { t: now, x: p.x, y: p.y };
-      if (nearFirst || (dbl && pd.length >= 3)) finishPoly();
-      else polyDraft.current = [...pd, [m.x, m.y]];
+      if (nearFirst || (dbl && pd.length >= (line ? 2 : 3))) finishPoly();
+      else if (!dbl) polyDraft.current = [...pd, [m.x, m.y]];
       requestDraw();
       return;
     }
@@ -1211,6 +1217,7 @@ export function MapView({ meta, tool, brush, showGrid, onShowGrid, hillshade, sm
     const pts = polyDraft.current;
     polyDraft.current = null;
     requestDraw();
+    if (optsRef.current.areaShape === "line") { if (pts && pts.length >= 2) onLineRef.current?.(pts); return; }
     if (!pts || pts.length < 3) return;
     onAreaRef.current({ type: "polygon", points: pts });
   }
@@ -1387,6 +1394,8 @@ function drawSelectionOverlay(
       ctx.fillStyle = "#241a02";
       ctx.fillText(label, tx + 6, ty - 3);
     }
+  } else if (sel?.kind === "line") {
+    drawSelectedLine(ctx, sel.points, v);
   } else if (sel?.kind === "point") {
     const x = v.ox + sel.x * v.scale, y = v.oy + sel.y * v.scale;
     ctx.strokeStyle = "rgba(255, 215, 60, 0.98)";
