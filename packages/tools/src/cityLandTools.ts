@@ -243,6 +243,19 @@ export const CITY_LAND_TOOLS = [
   }),
 
   define({
+    name: "set_roof_look",
+    description:
+      "How every roof of the settlement is drawn (one edit): pictures (the default: a roof picture from the DM's asset packs where one fits, else drawn from its look) or painted (flat colour with ridge and hip lines and a dark edge, hipped on near-square buildings: the look of a hand-drawn town map, good for redrawing one).",
+    schema: z.object({ look: z.enum(["pictures", "painted"]) }),
+    async run(ctx, i) {
+      const bad = needCity(ctx); if (bad) return bad;
+      const sp = citySpec(ctx.session().doc);
+      const r = ctx.execute({ op: "set_meta", patch: { city: { ...sp, roofLook: i.look } } }, i.look === "painted" ? "Roofs: painted" : "Roofs: pictures");
+      return json({ change: r.seq, roof_look: i.look });
+    },
+  }),
+
+  define({
     name: "set_ground_colours",
     description:
       "Give the settlement's ground its own colours instead of the ones its climate makes: by kind of ground (" + GROUND_COLOUR_MATERIALS.map((m) => m.name).join(", ") + "). " +

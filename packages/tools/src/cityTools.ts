@@ -187,6 +187,20 @@ export const CITY_TOOLS = [
   }),
 
   define({
+    name: "picture_palette",
+    description:
+      "The trace picture's colours grouped into swatches (k-means), each with its colour, its share of the area and up to six spots where it is (metres, spread over the area). " +
+      "Look at them (render_city with trace: true), say what each is (a roof of some look, open ground, a street, water, trees, the drawing's ink), then give the readers every roof swatch's spots " +
+      "as roofs (read_picture_buildings roofs, with the look each is) and the others as ground: so no kind of roof goes unsampled. area: just part of the picture (metres).",
+    schema: z.object({ area: z.array(Pt).min(3).max(200).optional(), swatches: z.number().int().min(3).max(16).optional().describe("How many (default 10)") }),
+    async run(ctx, i) {
+      if (!ctx.cityPicturePalette) return fail("The picture reader isn't available here.");
+      const swatches = await ctx.cityPicturePalette({ ...(i.area && { area: i.area as [number, number][] }), ...(i.swatches && { k: i.swatches }) });
+      return json({ swatches });
+    },
+  }),
+
+  define({
     name: "read_picture_buildings",
     description:
       "Read buildings out of the city's trace picture (a found city map laid over it with set_trace_picture and lined up), by roof colour: give where one roof of each kind is (x, y in metres, read off render_city with trace: true, " +
@@ -199,6 +213,7 @@ export const CITY_TOOLS = [
       area: z.union([Metres, z.array(Pt).min(3).max(100)]).optional().describe("A rectangle or an outline (metres) to read; default the whole picture"),
       tolerance: z.number().min(0).max(1).optional().describe("0 strict .. 1 loose (default 0.5): looser finds more, and more that isn't a roof"),
       min_area_m2: z.number().min(1).max(500).optional().describe("Default 10"), max_area_m2: z.number().min(50).max(20000).optional().describe("Default 3000"),
+      huts: z.enum(ROOF_STYLES as unknown as [string, ...string[]]).optional().describe("Also read huts drawn only as a dark ink outline on ground of their own colour (closed ink loops of a building's size), with this roof look"),
       add: z.boolean().optional(), roof_assets: RoofAssetsMode,
     }),
     async run(ctx, i) {
@@ -207,7 +222,7 @@ export const CITY_TOOLS = [
       const area = !i.area ? undefined : Array.isArray(i.area) ? (i.area as [number, number][]) : ([[i.area.x, i.area.y], [i.area.x + i.area.w, i.area.y], [i.area.x + i.area.w, i.area.y + i.area.h], [i.area.x, i.area.y + i.area.h]] as [number, number][]);
       let res;
       try {
-        res = await ctx.readCityPicture({ area, roofs: i.roofs.map((r) => ({ x: r.x, y: r.y, look: r.roof as MapBuilding["roof"] & string })), ground: i.ground as [number, number][] | undefined, tolerance: i.tolerance, minAreaM2: i.min_area_m2, maxAreaM2: i.max_area_m2 });
+        res = await ctx.readCityPicture({ area, roofs: i.roofs.map((r) => ({ x: r.x, y: r.y, look: r.roof as MapBuilding["roof"] & string })), ground: i.ground as [number, number][] | undefined, tolerance: i.tolerance, minAreaM2: i.min_area_m2, maxAreaM2: i.max_area_m2, ...(i.huts && { huts: i.huts as MapBuilding["roof"] & string }) });
       } catch (e) { return fail((e as Error).message); }
       const counts = { found: res.buildings.length, already_on_the_map: res.alreadyThere, skipped_too_small: res.skipped.small, skipped_too_large: res.skipped.large, by_look: Object.fromEntries(ROOF_STYLES.map((s) => [s, res.buildings.filter((b) => b.look === s).length]).filter(([, n]) => n)) };
       if (!i.add) {

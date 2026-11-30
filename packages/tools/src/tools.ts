@@ -61,7 +61,7 @@ export interface ToolContext {
   createCity?(o: { name: string; widthM: number; heightM: number; cellM?: number; land?: LandStart; picture?: string }): Promise<ProjectInfo>;
   /** Start a city from a spot on the open world map (cityWorld.ts); returns what it took from the world map, in words. */
   /** The city picture reader (the open city's trace picture): what it finds, in metres, not yet added. */
-  readCityPicture?(o: { area?: [number, number][]; roofs: { x: number; y: number; look: RoofStyle }[]; ground?: [number, number][]; tolerance?: number; minAreaM2?: number; maxAreaM2?: number }): Promise<{ buildings: { points: [number, number][]; look: RoofStyle }[]; skipped: { small: number; large: number }; alreadyThere: number; colours: { roofs: [number, number, number][]; ground: [number, number, number][] } }>;
+  readCityPicture?(o: { area?: [number, number][]; roofs: { x: number; y: number; look: RoofStyle }[]; ground?: [number, number][]; tolerance?: number; minAreaM2?: number; maxAreaM2?: number; huts?: RoofStyle }): Promise<{ buildings: { points: [number, number][]; look: RoofStyle }[]; skipped: { small: number; large: number }; alreadyThere: number; colours: { roofs: [number, number, number][]; ground: [number, number, number][] } }>;
   createCityHere?(o: { name: string; x: number; y: number; widthM?: number; heightM?: number; place?: string }): Promise<ProjectInfo & { from_world: string[] }>;
   /** Optional: make a battlemap and open it. */
   createBattle?(o: { name: string; squaresX: number; squaresY: number; feetPerSquare?: number; pxPerSquare?: number; gridType?: "square" | "hex" | "none"; roomMargin?: number }): Promise<ProjectInfo>;
@@ -73,6 +73,8 @@ export interface ToolContext {
   paintCityCells?(runs: { material: number; runs: number[] }[], label: string): number;
   /** Water that follows the open settlement's land, as one edit (Hub.cityWater): what was done, in numbers and words. */
   cityWater?(req: import("@mapmaker/core").CityWaterRequest, label?: string): Promise<{ change: number; report: Record<string, unknown> }>;
+  /** The trace picture's palette (Hub.cityPicturePalette): swatches with their colour, share and spots in metres. */
+  cityPicturePalette?(o: { area?: [number, number][]; k?: number }): Promise<{ id: number; colour: string; share: number; spots: [number, number][] }[]>;
   /** Colour the settlement's ground from its trace picture, as one edit (Hub.cityGroundFromPicture): each ground's new colour and how many places it was measured at. */
   cityGroundFromPicture?(only?: string[]): Promise<{ colours: Record<string, string>; samples: Record<string, number> }>;
   /** The settlement against its trace picture (Hub.compareCityTrace): square by square, and the picture tinted by a measure when `heat` is asked for. */

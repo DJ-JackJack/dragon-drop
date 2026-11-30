@@ -347,6 +347,8 @@ export function cityGroundColours(c: CityClimate, own?: Record<string, string>):
   };
   out[5] = vegetation(MATERIALS[5].colour); // grass
   out[15] = mix(vegetation(MATERIALS[15].colour), MATERIALS[15].colour, 0.35); // forest floor (the trees shelter it a little)
+  out[16] = mix(vegetation(MATERIALS[16].colour), [150, 168, 96], 0.25); // meadow: lighter and more flowery than the town's grass
+  out[17] = mix(mix(mix(MATERIALS[17].colour, [126, 140, 66], lush * 0.6), [190, 168, 110], desert * 0.6), SNOW, snow * 0.85); // fields: ripe grain, greener where it is lush
   for (const id of [4, 14]) out[id] = mix(mix(out[id], [160, 132, 96], dry * 0.7), SNOW, snow * 0.6); // dirt and mud: dusty when dry
   for (const id of [1, 2, 12, 13]) out[id] = mix(out[id], SNOW, snow * 0.45); // stone: snow in the cracks
   for (const [name, hex] of Object.entries(own ?? {})) {

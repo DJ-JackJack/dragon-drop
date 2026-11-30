@@ -28,6 +28,11 @@ export interface ReaderOptions {
   /** Smallest and largest building, in square picture pixels. */
   minArea: number;
   maxArea: number;
+  /**
+   * Also read huts drawn only as an ink outline on ground of their own colour: closed loops of the drawing's dark ink, of a building's size, each a building with
+   * this look (no roof sample can find them, since inside and out are one colour).
+   */
+  huts?: RoofStyle;
 }
 
 export interface ReadBuilding {
@@ -228,17 +233,111 @@ export function readBuildings(img: ReaderPicture, o: ReaderOptions): ReadResult 
     u0 -= 0.5; u1 += 0.5; v0 -= 0.5; v1 += 0.5;
     const fit = n / ((u1 - u0) * (v1 - v0));
     const ox = ax0 + x0 - 1, oy = ay0 + y0 - 1; // (mask cell (0, 0) is picture pixel (ox, oy))
-    let points: Pt[];
-    if (fit >= 0.72) {
-      points = ([[u0, v0], [u1, v0], [u1, v1], [u0, v1]] as Pt[]).map(([u, v]) => [ox + cx + 0.5 + u * ca - v * sa, oy + cy + 0.5 + u * sa + v * ca] as Pt);
-    } else {
-      const outline = simplifyClosed(traceOutline(mask, mw, mh), 1.2);
-      if (outline.length < 3 || outline.length > 40) continue;
-      points = outline.map(([x, y]) => [ox + x, oy + y] as Pt);
-    }
+    void ang;
+    const points = outlineOf(mask, mw, mh, n, ox, oy);
+    if (!points) continue;
     out.push({ points: points.map(([x, y]) => [Math.round(x * 10) / 10, Math.round(y * 10) / 10] as Pt), look: o.roofs[k - 1].look, sample: k - 1, fit: Math.round(fit * 100) / 100 });
   }
+  if (o.huts) out.push(...readHuts(img, o, cls, ax0, ay0, bw, bh, o.huts, skipped));
   return { buildings: out, skipped, colours: { roofs: roofs.map((s) => s.rgb), ground: ground.map((g) => g.rgb) } };
+}
+
+/**
+ * A patch's outline, straight: a turned rectangle when one fits it well (its principal axes), else its traced outline squared up, every side along the building's own
+ * direction or across it (`squareUp`), as drawn buildings are. Null when it has no sensible outline. `mask` (mw x mh, n cells set) starts at picture pixel (ox, oy).
+ */
+function outlineOf(mask: Uint8Array, mw: number, mh: number, n: number, ox: number, oy: number): Pt[] | null {
+  let sx = 0, sy = 0;
+  for (let i = 0; i < mw * mh; i++) if (mask[i]) { sx += i % mw; sy += (i / mw) | 0; }
+  const cx = sx / n, cy = sy / n;
+  let sxx = 0, syy = 0, sxy = 0;
+  for (let i = 0; i < mw * mh; i++) if (mask[i]) { const dx = (i % mw) - cx, dy = ((i / mw) | 0) - cy; sxx += dx * dx; syy += dy * dy; sxy += dx * dy; }
+  const ang = 0.5 * Math.atan2(2 * sxy, sxx - syy), ca = Math.cos(ang), sa = Math.sin(ang);
+  let u0 = 1e9, u1 = -1e9, v0 = 1e9, v1 = -1e9;
+  for (let i = 0; i < mw * mh; i++) if (mask[i]) {
+    const dx = (i % mw) - cx, dy = ((i / mw) | 0) - cy, u = dx * ca + dy * sa, v = -dx * sa + dy * ca;
+    if (u < u0) u0 = u; if (u > u1) u1 = u; if (v < v0) v0 = v; if (v > v1) v1 = v;
+  }
+  u0 -= 0.5; u1 += 0.5; v0 -= 0.5; v1 += 0.5;
+  const rect = ([[u0, v0], [u1, v0], [u1, v1], [u0, v1]] as Pt[]).map(([u, v]) => [ox + cx + 0.5 + u * ca - v * sa, oy + cy + 0.5 + u * sa + v * ca] as Pt);
+  if (n / ((u1 - u0) * (v1 - v0)) >= 0.72) return rect;
+  const outline = simplifyClosed(traceOutline(mask, mw, mh), 1.2);
+  if (outline.length < 3 || outline.length > 40) return null;
+  // (the building's own direction: its sides' mean direction, a quarter turn the same as none; an L's main axis of inertia runs across its corner instead)
+  let C = 0, S = 0;
+  for (let i = 0; i < outline.length; i++) {
+    const [ax, ay] = outline[i], [bx, by] = outline[(i + 1) % outline.length], l = Math.hypot(bx - ax, by - ay), t = Math.atan2(by - ay, bx - ax);
+    C += l * Math.cos(4 * t); S += l * Math.sin(4 * t);
+  }
+  return squareUp(outline.map(([x, y]) => [ox + x, oy + y] as Pt), Math.atan2(S, C) / 4) ?? rect;
+}
+
+/**
+ * An outline squared up along a direction (radians): every side made to run along it or across it, as drawn buildings are (an L, a T, a courtyard house keep their
+ * shape, their corners right angles). Null when its sides don't alternate into a closed shape.
+ */
+export function squareUp(pts: readonly Pt[], ang: number): Pt[] | null {
+  const c = Math.cos(ang), s = Math.sin(ang), n = pts.length;
+  if (n < 4) return null;
+  const P = pts.map(([x, y]) => [x * c + y * s, -x * s + y * c] as Pt);
+  // each side along (h) or across (v), at its mean height or place
+  const sides: { h: boolean; at: number; len: number }[] = [];
+  for (let i = 0; i < n; i++) {
+    const [ax, ay] = P[i], [bx, by] = P[(i + 1) % n], h = Math.abs(bx - ax) >= Math.abs(by - ay), len = Math.hypot(bx - ax, by - ay);
+    const last = sides[sides.length - 1], at = h ? (ay + by) / 2 : (ax + bx) / 2;
+    if (last && last.h === h) { last.at = (last.at * last.len + at * len) / (last.len + len); last.len += len; } else sides.push({ h, at, len });
+  }
+  if (sides.length > 1 && sides[0].h === sides[sides.length - 1].h) {
+    const a = sides.pop()!, b = sides[0];
+    b.at = (a.at * a.len + b.at * b.len) / (a.len + b.len); b.len += a.len;
+  }
+  if (sides.length < 4 || sides.length % 2) return null;
+  const out: Pt[] = [];
+  for (let i = 0; i < sides.length; i++) {
+    const a = sides[i], b = sides[(i + 1) % sides.length];
+    const [u, v] = a.h ? [b.at, a.at] : [a.at, b.at];
+    out.push([u * c - v * s, u * s + v * c]);
+  }
+  return out;
+}
+
+/** Huts drawn as an ink outline: closed loops of dark pixels in the area, the size of a building, not already a roof (`cls`). */
+function readHuts(img: ReaderPicture, o: ReaderOptions, cls: Uint8Array, ax0: number, ay0: number, bw: number, bh: number, look: RoofStyle, skipped: { small: number; large: number }): ReadBuilding[] {
+  // the drawing's ink: dark and greyish (lightness under 30), by colour bucket
+  const ink = new Uint8Array(32 * 32 * 32);
+  for (let r = 0; r < 32; r++) for (let g = 0; g < 32; g++) for (let b = 0; b < 32; b++) if (rgbToLab([r * 8 + 4, g * 8 + 4, b * 8 + 4])[0] < 30) ink[(r << 10) | (g << 5) | b] = 1;
+  const W = img.w, isInk = new Uint8Array(bw * bh);
+  for (let y = 0; y < bh; y++) for (let x = 0; x < bw; x++) {
+    const p = ((ay0 + y) * W + ax0 + x) * 4;
+    isInk[y * bw + x] = ink[((img.data[p] >> 3) << 10) | ((img.data[p + 1] >> 3) << 5) | (img.data[p + 2] >> 3)];
+  }
+  // the regions the ink closes in: everything not ink, flooded; one that touches the box's edge is open ground, not a hut
+  const seen = new Uint8Array(bw * bh), out: ReadBuilding[] = [], stack: number[] = [];
+  for (let s = 0; s < bw * bh; s++) {
+    if (isInk[s] || seen[s]) continue;
+    const px: number[] = [];
+    let open = false, roofs = 0;
+    seen[s] = 1; stack.push(s);
+    while (stack.length) {
+      const p = stack.pop()!, x = p % bw, y = (p / bw) | 0;
+      px.push(p);
+      if (cls[p]) roofs++;
+      if (x === 0 || y === 0 || x === bw - 1 || y === bh - 1) open = true;
+      if (px.length > o.maxArea * 1.5) open = true; // (too big to be a hut: keep flooding to mark it, but it won't count)
+      for (const q of [x > 0 ? p - 1 : -1, x < bw - 1 ? p + 1 : -1, y > 0 ? p - bw : -1, y < bh - 1 ? p + bw : -1]) if (q >= 0 && !seen[q] && !isInk[q]) { seen[q] = 1; stack.push(q); }
+    }
+    if (open || roofs > px.length * 0.5) continue;
+    // (the ink line itself belongs to the hut: a pixel's grown edge)
+    if (px.length < o.minArea * 0.5) { skipped.small++; continue; }
+    if (px.length > o.maxArea) { skipped.large++; continue; }
+    let x0 = bw, y0 = bh, x1 = 0, y1 = 0;
+    for (const p of px) { const x = p % bw, y = (p / bw) | 0; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+    const mw = x1 - x0 + 3, mh = y1 - y0 + 3, mask = new Uint8Array(mw * mh);
+    for (const p of px) mask[(((p / bw) | 0) - y0 + 1) * mw + (p % bw) - x0 + 1] = 1;
+    const pts = outlineOf(mask, mw, mh, px.length, ax0 + x0 - 1, ay0 + y0 - 1);
+    if (pts) out.push({ points: pts.map(([x, y]) => [Math.round(x * 10) / 10, Math.round(y * 10) / 10] as Pt), look, sample: -1, fit: 1 });
+  }
+  return out;
 }
 
 // ---------------------------------------------------------------- streets

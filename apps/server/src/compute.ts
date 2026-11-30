@@ -9,17 +9,18 @@ import {
   type CarveOptions, type CarveResult, type RiverPath, carveValleys, type DrainLakeResult, drainLakeAt,
   type GenerateRequest, type GeneratedLevel, type GeneratedVillage, runGenerator, inkSymbols, renderInk,
   type GroundPlanes, type Rect, groundPaintPlanes, groundPlanesBox, derivedChanges, derivedPlaneCount,
-  type CityWaterRequest, type CityWaterResult, cityWater,
+  type CityWaterRequest, type CityWaterResult, cityWater, type Swatch, picturePalette,
 } from "@mapmaker/core";
 import { type ReadResult, type ReaderOptions, type RGBAImage, type StreetReadOptions, type WaterReadOptions, readBuildings, readStreets, readWater, renderCity, sampleGroundColours, type CompareOptions, type CompareResult, compareHeatMap, compareToTrace } from "@mapmaker/core";
 
 /** What the picture reader is asked for: buildings, streets or water (core cityReader.ts), or the colour of the ground at points (cityGround.ts). */
 export type ReadJob = { what: "buildings"; opts: ReaderOptions } | { what: "streets"; opts: StreetReadOptions } | { what: "water"; opts: WaterReadOptions }
+  | { what: "palette"; opts: { area: [number, number][]; k?: number } }
   | { what: "ground"; opts: { groups: { material: number; points: [number, number][] }[] } }
   | { what: "compare"; opts: { W: number; H: number; heights: Float32Array; meta: MapMeta; features: Features; compare: CompareOptions; heat?: "roofs" | "streets" | "water"; heatMax?: number } };
 /** The settlement against its trace picture (core cityCompare.ts), and the picture tinted by a measure when asked. */
 export type CompareAnswer = { result: CompareResult; heat?: RGBAImage };
-export type ReadAnswer = ReturnType<typeof readBuildings> | ReturnType<typeof readStreets> | ReturnType<typeof readWater> | ReturnType<typeof sampleGroundColours> | CompareAnswer;
+export type ReadAnswer = ReturnType<typeof readBuildings> | ReturnType<typeof readStreets> | ReturnType<typeof readWater> | ReturnType<typeof sampleGroundColours> | CompareAnswer | Swatch[];
 import { type PreparedReference, decodeImage, encodePngRgba, prepareReference } from "@mapmaker/tools";
 import { NoiseStore } from "./noiseStore.ts";
 
@@ -203,6 +204,7 @@ export class JobRunner {
         const result = compareToTrace(doc, this.pic.img, j.opts.compare);
         return { result, ...(j.opts.heat && { heat: compareHeatMap(doc, this.pic.img, result, j.opts.heat, j.opts.heatMax ?? 1200) }) };
       }
+      if (j.what === "palette") return picturePalette(this.pic.img, j.opts.area, j.opts.k);
       return j.what === "streets" ? readStreets(this.pic.img, j.opts) : j.what === "water" ? readWater(this.pic.img, j.opts) : j.what === "ground" ? sampleGroundColours(this.pic.img, j.opts.groups) : readBuildings(this.pic.img, j.opts);
     }
     if (job.op === "warm") {

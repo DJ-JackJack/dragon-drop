@@ -13,7 +13,7 @@
  */
 import type { MapDoc } from "./doc.ts";
 import { type CitySpec, citySpec } from "./city.ts";
-import { STEEP_PERCENT, type LandGrid, gridHeightAt, landGrid } from "./cityLand.ts";
+import { STEEP_PERCENT, type LandGrid, cityClimate, gridHeightAt, landGrid, treeCrowns } from "./cityLand.ts";
 import { isWaterAt, streetBridges } from "./cityBridges.ts";
 import { type WallPieces, cityWallPieces } from "./cityWalls.ts";
 import type { BuildingKind, MapBuilding, MapStreet, MapTrees, RoofStyle } from "./features.ts";
@@ -176,6 +176,22 @@ export class CitySpace {
   }
   onWater(p: readonly Pt[]): boolean {
     return probes(p).some(([x, y]) => isWaterAt(this.doc.height, this.spec.cellM, x, y));
+  }
+  /**
+   * The share of a shape (0..1) that lies on streets, on buildings already there, or on a wall, its ditch or a tower: what the checker judges by, so that a house half a
+   * metre into a street, or built against a wall, isn't a problem while one standing in the street is.
+   */
+  shareOn(p: readonly Pt[], what: "street" | "building" | "wall"): number {
+    const pts = samplesIn(p);
+    if (!pts.length) return 0;
+    let n = 0;
+    for (const [x, y] of pts) {
+      const c = Math.floor(y / this.C) * this.cw + Math.floor(x / this.C);
+      if (what === "street") { if ((this.segs[c] ?? []).some((s) => distToSegment(x, y, s.ax, s.ay, s.bx, s.by) < s.half)) n++; }
+      else if (what === "wall") { if ((this.wallSegs[c] ?? []).some((s) => distToSegment(x, y, s.ax, s.ay, s.bx, s.by) < s.half) || (this.towers[c] ?? []).some((t) => Math.hypot(x - t.x, y - t.y) < t.r)) n++; }
+      else if ((this.polys[c] ?? []).some((q) => q !== p && pointInPolygon(x, y, q))) n++;
+    }
+    return n / pts.length;
   }
   inWood(p: readonly Pt[]): boolean {
     const [cx, cy] = probes(p).pop()!;
@@ -495,6 +511,16 @@ export function routeStreet(doc: MapDoc, waypoints: readonly Pt[], o: StreetRout
 // ---------------------------------------------------------------- what is wrong
 
 export interface CityProblem { id: string; at: [number, number] }
+
+/** Points spread evenly inside a shape (about four hundred, at most every 0.25 m): to judge how much of it lies on something. */
+function samplesIn(p: readonly Pt[]): Pt[] {
+  const b = bounds(p as Pt[]), step = Math.max(0.25, Math.sqrt(Math.max(1e-6, (b.x1 - b.x0) * (b.y1 - b.y0))) / 20), out: Pt[] = [];
+  for (let y = b.y0 + step / 2; y < b.y1; y += step) for (let x = b.x0 + step / 2; x < b.x1; x += step) if (pointInPolygon(x, y, p as Pt[])) out.push([x, y]);
+  return out;
+}
+
+/** How much of a building may lie on a street, on another building or on a wall before the checker calls it a problem. */
+export const CHECK_SHARE = { street: 0.15, building: 0.1, wall: 0.2 };
 export interface CityReport {
   buildings: number;
   streets: number;
@@ -504,6 +530,8 @@ export interface CityReport {
   overlapping: { count: number; examples: CityProblem[] };
   on_steep_ground: { count: number; examples: CityProblem[] };
   dead_end_main_streets: { count: number; examples: CityProblem[] };
+  /** Trees whose crown stands on a building (a wood or orchard drawn over houses, a row along a street lined with them). */
+  trees_on_buildings: { count: number; examples: CityProblem[] };
   long_bridges: { count: number; examples: (CityProblem & { length_m: number })[] };
   fords_on_main_streets: { count: number; examples: CityProblem[] };
   /** The city walls: how many, their gates and towers, and rings no street passes through (a town with no way in). */
@@ -520,7 +548,7 @@ export function cityProblems(doc: MapDoc): CityReport {
   const report: CityReport = {
     buildings: buildings.length, streets: streets.length, in_water: bucket(), on_streets: bucket(), on_walls: bucket(), overlapping: bucket(), on_steep_ground: bucket(),
     walls: { count: space.walls.length, gates: space.walls.reduce((n, w) => n + w.gates.length, 0), towers: space.walls.reduce((n, w) => n + w.towers.length, 0), rings_without_gate: space.walls.filter((w) => w.closed && !w.gates.length).map((w) => ({ id: w.wallId, at: [Math.round(w.ring![0][0]), Math.round(w.ring![0][1])] as [number, number] })) },
-    dead_end_main_streets: bucket(), long_bridges: { count: 0, examples: [] }, fords_on_main_streets: bucket(), regularity: { same_angle_percent: 0, same_size_percent: 0, looks_stamped: false },
+    dead_end_main_streets: bucket(), trees_on_buildings: bucket(), long_bridges: { count: 0, examples: [] }, fords_on_main_streets: bucket(), regularity: { same_angle_percent: 0, same_size_percent: 0, looks_stamped: false },
   };
   const note = (b: { count: number; examples: CityProblem[] }, id: string, at: [number, number]) => { b.count++; if (b.examples.length < 8) b.examples.push({ id, at: [Math.round(at[0]), Math.round(at[1])] }); };
   // buildings: water, streets, steep ground, and each other (each pair once: a building is tested against those added before it)
@@ -529,9 +557,10 @@ export function cityProblems(doc: MapDoc): CityReport {
   for (const b of buildings) {
     const p = b.points as Pt[], c: [number, number] = [p.reduce((s, q) => s + q[0], 0) / p.length, p.reduce((s, q) => s + q[1], 0) / p.length];
     if (space.onWater(shrink(p, 0.3))) note(report.in_water, b.id, c);
-    if (seen.onStreet(shrink(p, 0.3), -0.2)) note(report.on_streets, b.id, c);
-    if (space.onWall(shrink(p, 0.3), -0.2)) note(report.on_walls, b.id, c);
-    if (seen.onBuilding(p)) note(report.overlapping, b.id, c);
+    // (judged by how much of the building lies on it: half a metre into a street, or built against the inside of a wall, is fine)
+    if (seen.shareOn(p, "street") > CHECK_SHARE.street) note(report.on_streets, b.id, c);
+    if (space.shareOn(p, "wall") > CHECK_SHARE.wall) note(report.on_walls, b.id, c);
+    if (seen.shareOn(p, "building") > CHECK_SHARE.building) note(report.overlapping, b.id, c);
     if (space.slope(c[0], c[1]) > STEEP_PERCENT) note(report.on_steep_ground, b.id, c);
     seen.addBuilding(p);
     // its angle (its longest side, folded into 0-89 degrees) and its size, to the half metre
@@ -546,6 +575,15 @@ export function cityProblems(doc: MapDoc): CityReport {
     report.regularity.same_angle_percent = Math.round((Math.max(...angles.values()) / buildings.length) * 100);
     report.regularity.same_size_percent = Math.round((Math.max(...sizes.values()) / buildings.length) * 100);
     report.regularity.looks_stamped = buildings.length >= 30 && report.regularity.same_angle_percent >= 60 && report.regularity.same_size_percent >= 40;
+  }
+  // trees standing on buildings
+  {
+    const climate = cityClimate(space.spec);
+    for (const t of f.trees ?? []) {
+      const crowns = treeCrowns(t, climate);
+      const on = crowns.find((k) => buildings.some((b) => { const bb = bounds(b.points as Pt[]); return k.x >= bb.x0 && k.x <= bb.x1 && k.y >= bb.y0 && k.y <= bb.y1 && pointInPolygon(k.x, k.y, b.points as Pt[]); }));
+      if (on) note(report.trees_on_buildings, t.id, [on.x, on.y]);
+    }
   }
   // main streets that end nowhere (not at another street, not at the map's edge)
   const main = new Set(["avenue", "street"]);

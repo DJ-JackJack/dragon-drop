@@ -60,6 +60,8 @@ export interface AppState {
   carving: boolean;
   /** A settlement's water is being worked out (the Water tool). */
   waterBusy: boolean;
+  /** The trace picture's palette (the picture reader's swatches), or null until asked for. */
+  palette: { swatches: { id: number; colour: string; share: number; spots: [number, number][] }[]; busy: boolean; error?: string } | null;
   /** Check my map: what the server found on a map (or that it is looking). */
   mapCheck: { projectId: string; busy: boolean; problems: MapProblem[] | null } | null;
   /** The AI assistant's questions waiting for the DM's OK (tools risky.ts), oldest first, with when each arrived (AskBox.tsx). */
@@ -93,7 +95,7 @@ const initial: AppState = {
   connected: false, meta: null, projects: [], changes: [], earlierChanges: [], seq: 0, canUndo: false, canRedo: false, refs: [],
   chat: [], chatSettings: { model: "claude-opus-5-5", effort: "medium" }, chatBusy: false, usage: emptyUsage(),
   apiKeyConfigured: false, error: null, savedAt: 0, storedAt: 0, changedAt: 0, saveFailed: false, checkpoints: [], derivedVersion: 0, features: { places: [], labels: [] }, levels: null, claude: "unknown",
-  selection: null, selectionLock: false, lockPref: loadLockPref(), pictureNote: null, groundBusy: false, traceCompare: { busy: false, result: null, metric: "roofs", shown: false, at: 0 }, water: null, carving: false, waterBusy: false, mapCheck: null, asks: [], allowAll: null, unitsPref: loadUnitsPref(),
+  selection: null, selectionLock: false, lockPref: loadLockPref(), pictureNote: null, groundBusy: false, traceCompare: { busy: false, result: null, metric: "roofs", shown: false, at: 0 }, water: null, carving: false, waterBusy: false, mapCheck: null, palette: null, asks: [], allowAll: null, unitsPref: loadUnitsPref(),
   prefabs: null, prefabsSkipped: [], prefabAsk: null, prefabSaved: null, generated: null, playerRect: null, playerRoute: null,
 };
 
@@ -211,6 +213,8 @@ class Store {
 
   /** A short note at the bottom of the window (it goes by itself). */
   note(text: string, ms = 5000) { this.set({ pictureNote: { text, busy: false, at: Date.now(), ms } }); }
+  /** The trace picture's palette (the answer is `palette`). */
+  picturePalette(area?: [number, number][]) { this.set({ palette: { swatches: this.state.palette?.swatches ?? [], busy: true } }); this.send({ t: "picture_palette", ...(area && { area }) }); }
   /** Check my map (the answer is `map_checked`). */
   checkMap() {
     const id = this.state.meta?.id;
@@ -457,6 +461,9 @@ class Store {
         break;
       case "trace_compared":
         this.set({ traceCompare: { ...this.state.traceCompare, busy: false, ...(m.result ? { result: m.result, error: undefined, shown: true, at: Date.now() } : { error: m.error ?? "It couldn't be measured." }) } });
+        break;
+      case "palette":
+        this.set({ palette: { swatches: m.swatches, busy: false, ...(m.error && { error: m.error }) } });
         break;
       case "map_checked":
         if (this.state.meta) this.set({ mapCheck: { projectId: this.state.meta.id, busy: false, problems: m.problems } });

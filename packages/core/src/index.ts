@@ -81,6 +81,8 @@ export * from "./selection.ts";
 export * from "./lineSelection.ts";
 export * from "./wallCorner.ts";
 export * from "./hexKey.ts";
+export * from "./cityFill.ts";
+export * from "./picturePalette.ts";
 export * from "./riverPaint.ts";
 export * from "./biomeLook.ts";
 export * from "./lava.ts";

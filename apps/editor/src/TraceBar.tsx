@@ -56,6 +56,12 @@ function ReaderRows() {
           <input type="range" min={0} max={100} step={5} value={Math.round(r.tolerance * 100)} onChange={(e) => readerCtl.setTolerance(Number(e.target.value) / 100)} data-testid="reader-tolerance" />
           <span>Loose</span>
         </label>
+        {(r.step === "roofs" || r.step === "ground") && <PaletteChips />}
+        {r.what === "buildings" && (
+          <label className="check" title="Also read huts drawn only as a dark outline on ground of their own colour (closed ink loops of a building's size): thatched">
+            <input type="checkbox" checked={r.huts} onChange={(e) => readerCtl.setHuts(e.target.checked)} data-testid="reader-huts" /> Huts drawn as outlines
+          </label>
+        )}
         <button disabled={!r.roofs.length || r.busy} onClick={() => readerCtl.find()} title={`Look for ${r.what} of these colours`} data-testid="reader-find">{r.busy ? "Reading…" : "Find"}</button>
         <button className={n ? "on" : ""} disabled={!n} onClick={() => readerCtl.accept()} title="Add what was found to the map, as one edit (Undo takes it all back)" data-testid="reader-accept">Accept {n ? n.toLocaleString() : ""}</button>
         <button onClick={() => readerCtl.stop()} title="Stop reading (Esc)" data-testid="reader-done">Done</button>
@@ -97,6 +103,32 @@ function ReaderRows() {
  * How close the settlement is to the picture (core cityCompare.ts through the hub): a button to measure, the totals, which measure the map's squares are
  * tinted by (red far off, green close), and showing or hiding them. Measured again on demand, since a redraw changes all the time.
  */
+/**
+ * The trace picture's palette as chips (core picturePalette.ts): a click takes that colour's spots as examples (step 2) or as what isn't one (step 3), so every kind of
+ * roof can be sampled without hunting for it on the picture.
+ */
+function PaletteChips() {
+  const p = useSyncExternalStore(store.subscribe, () => store.getState().palette);
+  const ask = () => store.picturePalette(readerCtl.state.area ?? undefined);
+  const take = (spots: [number, number][]) => {
+    const s = store.getState(), m = s.meta, t = s.features.trace;
+    if (!m || !t) return;
+    for (const [x, y] of spots.slice(0, 3)) readerCtl.click(x, y, traceCtl.colourAt(m.id, t, x, y));
+  };
+  if (!p) return <button onClick={ask} title="Group the picture's colours into swatches: click one to take that colour" data-testid="reader-palette">Palette</button>;
+  return (
+    <span className="palette-chips" data-testid="reader-palette-chips">
+      {p.busy && <span className="muted">Reading the colours…</span>}
+      {p.error && <span className="muted">{p.error}</span>}
+      {p.swatches.map((s) => (
+        <button key={s.id} className="swatch" style={{ background: s.colour }} onClick={() => take(s.spots)} data-testid={`reader-swatch-${s.id}`}
+          title={`${Math.round(s.share * 100)}% of the picture: click to take this colour ${readerCtl.state.step === "roofs" ? "as an example" : "as what isn't one"}`} />
+      ))}
+      <button className="ghost" onClick={ask} title="Read the palette again (of the area chosen)">↻</button>
+    </span>
+  );
+}
+
 function CompareRow() {
   const c = useSyncExternalStore(store.subscribe, () => store.getState().traceCompare);
   const districts = useSyncExternalStore(store.subscribe, () => store.getState().features.districts) ?? [];

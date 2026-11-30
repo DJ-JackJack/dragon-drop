@@ -1762,6 +1762,9 @@ try {
     await page.getByTestId("reader-start").click();
     await page.getByTestId("reader-whole").click();
     await page.waitForTimeout(500); // (the trace picture loads in the page before its colours can be read)
+    // the picture's colours as chips (picture_palette on the compute thread): grass, street, river and two roofs make at least four swatches
+    await page.getByTestId("reader-palette").click();
+    await page.getByTestId("reader-swatch-4").waitFor({ timeout: 15000 });
     await page.mouse.click(cx(2 * 24), cy(2 * 65));
     await page.mouse.click(cx(2 * 84), cy(2 * 125));
     await page.getByTestId("reader-roof").nth(1).waitFor({ timeout: 5000 });
@@ -1779,6 +1782,12 @@ try {
     await page.getByTestId("reader-accept").click();
     await page.getByTestId("history").getByText(`Read ${found} buildings from the picture`).first().waitFor({ timeout: 10000 });
     await status(new RegExp(`${2 + found} buildings`));
+    // every roof painted like a hand-drawn town map (Map panel: Roofs), and back: one undo step each way
+    await page.getByTestId("city-roof-look-painted").click();
+    await page.getByTestId("history").getByText("Roofs: painted").first().waitFor({ timeout: 5000 });
+    await page.screenshot({ path: path.join(shots, "e2e-5d-city-painted-roofs.png") });
+    await page.getByTestId("city-roof-look-pictures").click();
+    await page.getByTestId("history").getByText("Roofs: pictures").first().waitFor({ timeout: 5000 });
     // the same reader for streets: the picture's sandy street, in a box on the right (away from the wall drawn below), read by a click on it and on the grass and the river beside it
     await page.getByTestId("reader-what-streets").click();
     await page.getByTestId("reader-roofs").getByText("2 Streets (0)").waitFor({ timeout: 5000 });

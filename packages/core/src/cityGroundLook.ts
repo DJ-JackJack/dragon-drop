@@ -46,6 +46,8 @@ export interface GroundLook {
 export const DEFAULT_GROUND_LOOK: Record<string, { pattern: GroundPattern; strength: number; size: number }> = {
   grass: { pattern: "patches", strength: 0.45, size: 70 },
   "forest floor": { pattern: "patches", strength: 0.5, size: 40 },
+  meadow: { pattern: "patches", strength: 0.5, size: 50 },
+  field: { pattern: "patches", strength: 0.35, size: 110 },
   dirt: { pattern: "patches", strength: 0.4, size: 30 },
   mud: { pattern: "patches", strength: 0.4, size: 25 },
   sand: { pattern: "patches", strength: 0.35, size: 90 },

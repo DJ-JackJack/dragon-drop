@@ -9,6 +9,9 @@ import type { BattleSpec } from "./battle.ts";
 import { type LookImage, lookKit } from "./battleLook.ts";
 import { type MapRoof, type RoofStyle } from "./features.ts";
 
+/** A painted roof (MapRoof.painted) is hipped, sloping on all four sides, when its outline is no longer than this many times its width; a longer one keeps its gable. */
+export const HIP_ASPECT = 1.45;
+
 const { clamp, smooth, hash2, vnoise, over } = lookKit;
 
 /** What each look is called, for pickers. */
@@ -174,18 +177,33 @@ function paintRoof(out: LookImage, ox: number, oy: number, W: number, H: number,
         r = tex.data[i]; g2 = tex.data[i + 1]; b = tex.data[i + 2];
         if (own) { r = (r * own[0]) / 200; g2 = (g2 * own[1]) / 200; b = (b * own[2]) / 200; } // (a colour tints a picture: 200 keeps a mid-grey as the colour)
       } else {
-        const k = pattern(roof.style, tx, ty, px);
+        const k = roof.painted ? 1 : pattern(roof.style, tx, ty, px);
         r = base[0] * k; g2 = base[1] * k; b = base[2] * k;
       }
       let shade = 1;
-      if (!roof.flat) {
+      if (roof.painted && !roof.flat) {
+        // painted: hipped when near square (four slopes meeting along a short ridge), else a gable; each slope lit by how it faces the light (the top left); dark lines
+        // along the ridge and the hips
+        const long = turned ? Math.max(hu, hv) : Math.max(hw, hh), short = turned ? Math.min(hu, hv) : Math.min(hw, hh);
+        const du = turned ? tx - cu : X - cx, dv = turned ? ty - cv : Y - cy;
+        const a = horizontal ? du : dv, c = horizontal ? dv : du; // (a along the ridge, c across it)
+        const hip = long / short <= HIP_ASPECT, R = hip ? Math.max(0, long - short) : long; // (the ridge's half length)
+        const onEnd = hip && Math.abs(a) - R > Math.abs(c);
+        // the slope's downhill direction in the roof's frame, then on the map
+        let nu = 0, nv = 0;
+        if (onEnd) { if (horizontal) nu = Math.sign(du); else nv = Math.sign(dv); } else if (horizontal) nv = Math.sign(dv); else nu = Math.sign(du);
+        const mx = turned ? nu * ux + nv * vx : nu, my = turned ? nu * uy + nv * vy : nv;
+        shade *= 1 + 0.17 * -(mx + my) * Math.SQRT1_2;
+        const line = hip ? Math.min(Math.abs(Math.abs(a) - R - Math.abs(c)) / Math.SQRT2, Math.abs(a) <= R ? Math.abs(c) : Infinity) : Math.abs(c);
+        if (line < 0.035 * px) shade *= 0.72;
+      } else if (!roof.flat) {
         const s = clamp(turned ? (horizontal ? (ty - cv) / hv : (tx - cu) / hu) : horizontal ? (Y - cy) / hh : (X - cx) / hw, -1, 1); // -1 on the slope that faces the light, +1 on the other
         shade *= 1 - 0.2 * s;
         shade *= 1 + 0.24 * (1 - smooth(0, 0.05, Math.abs(s))); // the ridge catches the light
         const cap = smooth(0.05, 0.065, Math.abs(s)) * (1 - smooth(0.065, 0.09, Math.abs(s)));
         shade *= 1 - 0.16 * cap; // and has a shadowed line along it
       }
-      shade *= (0.7 + 0.3 * smooth(0, 0.14 * px, ins)) * (0.97 + 0.06 * vnoise(X / (px * 0.08), Y / (px * 0.08)));
+      shade *= roof.painted ? (ins < Math.max(1.5, 0.08 * px) ? 0.55 : 1) : (0.7 + 0.3 * smooth(0, 0.14 * px, ins)) * (0.97 + 0.06 * vnoise(X / (px * 0.08), Y / (px * 0.08)));
       over(d, o, clamp(r * shade, 0, 255), clamp(g2 * shade, 0, 255), clamp(b * shade, 0, 255), clamp(ins + 0.5, 0, 1));
     }
   }

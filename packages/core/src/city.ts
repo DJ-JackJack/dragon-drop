@@ -32,6 +32,11 @@ export interface CitySpec {
   ground?: Record<string, string>;
   /** How each kind of ground looks beyond its colour (cityGroundLook.ts): a gradient between a light and a dark shade following a pattern, and a pack texture. Missing: each kind's own gentle gradient. */
   groundLook?: Record<string, GroundLook>;
+  /**
+   * How the roofs are drawn, across the settlement: "pictures" (the default: a roof picture from the asset packs where one fits, else its look) or "painted" (flat
+   * colour with ridge and hip lines and a dark edge, hipped on near-square buildings: the look of a hand-drawn town map).
+   */
+  roofLook?: "pictures" | "painted";
 }
 
 /** The same scales as a world map's climate regions: temperature 0 frozen, 0.25 cold, 0.5 temperate, 0.75 warm, 1 hot; moisture 0 desert to 1 rainforest. */
@@ -169,10 +174,10 @@ const hex = (c: [number, number, number]) => `#${c.map((v) => v.toString(16).pad
  * A building as the battlemap roof it is drawn as (outline in metres). With a roof picture (`asset`) the picture is tiled across it, tinted only by a colour the DM gave;
  * `assetOk` says whether that picture can be had (when it can't, the roof falls back to drawing its look, in the building's own shade).
  */
-export function buildingToRoof(b: MapBuilding, assetOk = true): MapRoof {
-  const picture = !!b.asset && assetOk;
+export function buildingToRoof(b: MapBuilding, assetOk = true, painted = false): MapRoof {
+  const picture = !!b.asset && assetOk && !painted;
   const colour = picture ? roofColour(b.colour) && b.colour : hex(buildingColour(b));
-  return { id: b.id, points: b.points, style: b.roof ?? "slate", ...(colour && { colour }), ...(b.flat && { flat: true }), ...(picture && { asset: b.asset, tile: b.tile ?? DEFAULT_ROOF_TILE_M }) };
+  return { id: b.id, points: b.points, style: b.roof ?? "slate", ...(colour && { colour }), ...(b.flat && { flat: true }), ...(picture && { asset: b.asset, tile: b.tile ?? DEFAULT_ROOF_TILE_M }), ...(painted && { painted: true }) };
 }
 
 // ---------------------------------------------------------------- checking what comes from outside

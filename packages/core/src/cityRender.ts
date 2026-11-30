@@ -74,7 +74,8 @@ export function renderCity(doc: MapDoc, o: CityRenderOptions = {}): CityRender {
   if (o.buildings !== false) {
     const have = (a: string) => !!o.tileFor?.(a);
     const shown = (doc.features?.buildings ?? []).filter((b) => touches(b.points, OX / px, OY / px, (OX + W) / px, (OY + H) / px));
-    const roofs = shown.map((b) => buildingToRoof(b, b.asset ? have(b.asset) : true));
+    const painted = spec.roofLook === "painted";
+    const roofs = shown.map((b) => buildingToRoof(b, b.asset ? have(b.asset) : true, painted));
     paintRoofsInto(img, OX, OY, Math.round(spec.widthM * px), Math.round(spec.heightM * px), px, roofs, { shadow: px >= 0.6, ...(o.tileFor && { tileFor: o.tileFor }) });
     const snow = snowCover(cityClimate(spec));
     if (snow > 0) for (const b of shown) fillPolygon(img, b.points, OX, OY, px, SNOW, snow * 0.55);

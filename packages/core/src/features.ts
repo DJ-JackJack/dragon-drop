@@ -297,6 +297,8 @@ export interface MapRoof {
   colour?: string;
   /** No ridge and slopes: a flat roof (the default is a pitched one, its ridge along the longer way). */
   flat?: boolean;
+  /** Drawn painted (a settlement's roofLook): flat colour with ridge and hip lines and a dark edge, hipped when near square. Only ever set while drawing. */
+  painted?: boolean;
 }
 
 /** What a building is, for pickers and for Claude (a free choice: it changes nothing about how it is drawn). */

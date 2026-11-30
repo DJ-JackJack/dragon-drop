@@ -104,7 +104,7 @@ export interface EditTarget { projectId?: string; level?: string }
  */
 export const EDIT_MESSAGES = new Set([
   "cmd", "txn_begin", "txn_end", "undo", "redo", "undo_group", "check_map",
-  "checkpoint_save", "checkpoint_restore", "carve_valleys", "draw_river", "route_line", "paint_cells", "city_water", "sketch_import", "selection",
+  "checkpoint_save", "checkpoint_restore", "carve_valleys", "draw_river", "route_line", "paint_cells", "city_water", "picture_palette", "sketch_import", "selection",
   "level_set", "level_add", "level_update", "level_remove", "ref_rename", "ref_remove", "read_picture", "read_picture_as", "ground_from_picture", "compare_trace",
   "create_city_here", "create_battle_here", "create_battle_from_city", "create_regional", "regional_refresh", "duplicate_project", "chat_send",
   "prefab_save", "prefab_place", "generate",
@@ -120,7 +120,9 @@ export type ClientMsg =
   | { t: "units_pref"; units: Units }
   | { t: "open_project"; id: string }
   /** The city picture reader: read buildings out of the city's trace picture (all in metres; the answer is `picture_read`, to this editor only; nothing is added until it accepts). */
-  | { t: "read_picture"; area: [number, number][]; roofs: { x: number; y: number; look: RoofStyle }[]; ground: [number, number][]; tolerance: number }
+  /** The trace picture's palette (picturePalette.ts): answered `palette`, to this editor only. */
+  | { t: "picture_palette"; area?: [number, number][] }
+  | { t: "read_picture"; area: [number, number][]; roofs: { x: number; y: number; look: RoofStyle }[]; ground: [number, number][]; tolerance: number; /** Also huts drawn as ink outlines, with this roof. */ huts?: RoofStyle }
   /** The same reader for streets (`samples`: points on streets) or water (`samples` with the material each becomes: 7 shallow, 8 deep); the answer is `picture_read` with `what`. */
   | { t: "read_picture_as"; what: "streets" | "water"; area: [number, number][]; samples: { x: number; y: number; material?: number }[]; ground: [number, number][]; tolerance: number }
   /** Set ground cells of the open city map, as one edit: runs along the rows ([first cell, how many] in turn) by material (what the water reader found). */
@@ -303,6 +305,8 @@ export type ServerMsg =
   | { t: "selection"; selection: Selection | null; lock: boolean }
   /** What `ground_from_picture` set: each ground's new colour and how many places it was measured at, or why it couldn't. */
   | { t: "ground_sampled"; colours?: Record<string, string>; samples?: Record<string, number>; error?: string }
+  /** The trace picture's palette: swatches with their colour, share and spots (metres), or why it couldn't be read. */
+  | { t: "palette"; swatches: { id: number; colour: string; share: number; spots: [number, number][] }[]; error?: string }
   /** Check my map's answer: the open map's likely problems, each with where it is and, where safe, a fix. */
   | { t: "map_checked"; problems: MapProblem[] }
   /** What `city_water` did, in numbers and words. */

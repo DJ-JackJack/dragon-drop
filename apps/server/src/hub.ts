@@ -28,7 +28,7 @@ import { type MapCompute, WorkerCompute } from "./compute.ts";
 import type { AssetLibrary } from "./assets.ts";
 import { dressBattleWithPacks } from "./battlePack.ts";
 import { mapProblems } from "./mapCheck.ts";
-import { drawCityNames as drawPreviewCityNames, drawLabel, drawMarker, textPdf, textWidth } from "@mapmaker/core";
+import { ROOF_STYLES, type Swatch, drawCityNames as drawPreviewCityNames, drawLabel, drawMarker, textPdf, textWidth } from "@mapmaker/core";
 import type { NoiseStore } from "./noiseStore.ts";
 import { PictureRefused, ProjectStore, plainLetters } from "./store.ts";
 import { PREFAB_DIR, PrefabExists, PrefabStore } from "./prefabs.ts";
@@ -593,7 +593,7 @@ export class Hub {
    * (none: the whole picture), where a roof of each kind is (and its look), where the ground is. Returns what it found, in metres, not yet added: those already covered by a
    * building are left out and counted.
    */
-  async readCityPicture(o: { area?: [number, number][]; roofs: { x: number; y: number; look: RoofStyle }[]; ground?: [number, number][]; tolerance?: number; minAreaM2?: number; maxAreaM2?: number }) {
+  async readCityPicture(o: { area?: [number, number][]; roofs: { x: number; y: number; look: RoofStyle }[]; ground?: [number, number][]; tolerance?: number; minAreaM2?: number; maxAreaM2?: number; huts?: RoofStyle }) {
     const op = this.open;
     if (!op) throw new Error("No project is open.");
     const doc = op.session.doc;
@@ -609,7 +609,7 @@ export class Hub {
     const res = await this.compute.readPicture(`${op.id}/${t.ref}/${t.w}x${t.h}`, new Uint8Array(bytes), {
       area, roofs: o.roofs.map((r) => { const [x, y] = toPic([r.x, r.y]); return { x, y, look: r.look }; }),
       ground: (o.ground ?? []).map((g) => { const [x, y] = toPic(g); return { x, y }; }),
-      tolerance: o.tolerance, minArea: (o.minAreaM2 ?? 10) / s2, maxArea: (o.maxAreaM2 ?? 3000) / s2,
+      tolerance: o.tolerance, minArea: (o.minAreaM2 ?? 10) / s2, maxArea: (o.maxAreaM2 ?? 3000) / s2, ...(o.huts && { huts: o.huts }),
     });
     const sp = citySpec(doc), space = new CitySpace(doc), buildings: { points: [number, number][]; look: RoofStyle }[] = [];
     let alreadyThere = 0;
@@ -633,6 +633,21 @@ export class Hub {
     if (!bytes) throw new Error(`The trace picture "${t.ref}" is missing from References.`);
     const toPic = ([x, y]: [number, number]) => traceToPicture(t, x, y);
     return { op, doc, t, bytes, toPic, key: `${op.id}/${t.ref}/${t.w}x${t.h}` };
+  }
+
+  /**
+   * The trace picture's palette (core picturePalette.ts, on the compute thread): its colours grouped into swatches, each with its share of the area and spots where it
+   * is (metres), for the readers to take as their examples (a roof of each colour, the ground, a street, the water).
+   */
+  async cityPicturePalette(o: { area?: [number, number][]; k?: number } = {}): Promise<{ id: number; colour: string; share: number; spots: [number, number][] }[]> {
+    const { doc, t, bytes, toPic, key } = await this.tracedCity();
+    const area = o.area && o.area.length >= 3 ? o.area.map(toPic) : ([[0, 0], [t.w, 0], [t.w, t.h], [0, t.h]] as [number, number][]);
+    const swatches = await this.compute.readPictureAs(key, new Uint8Array(bytes), { what: "palette", opts: { area, k: Math.min(16, Math.max(3, o.k ?? 10)) } }) as Swatch[];
+    const sp = citySpec(doc), hexOf = (c: number[]) => `#${c.map((v) => v.toString(16).padStart(2, "0")).join("")}`;
+    return swatches.map((s) => ({
+      id: s.id, colour: hexOf(s.rgb), share: s.share,
+      spots: s.spots.map(([u, v]) => { const [x, y] = tracePoint(t, u, v); return [Math.round(Math.min(sp.widthM, Math.max(0, x)) * 10) / 10, Math.round(Math.min(sp.heightM, Math.max(0, y)) * 10) / 10] as [number, number]; }),
+    }));
   }
 
   /** Read streets out of the city's trace picture by their colour (all in metres): lines with a width and a kind by it; streets already on the map are left out. */
@@ -749,7 +764,7 @@ export class Hub {
     let changed = 0;
     for (const { material, runs: rs } of runs) {
       const m = Math.round(material);
-      if (!(m >= 1 && m <= 15)) throw new Error(`There is no ground ${material}.`);
+      if (!(m >= 1 && m < MATERIALS.length)) throw new Error(`There is no ground ${material}.`);
       for (let i = 0; i + 1 < rs.length; i += 2) for (let k = 0; k < rs[i + 1]; k++) { const c = rs[i] + k; if (c >= 0 && c < n && data[c] !== m) { data[c] = m; changed++; } }
     }
     if (changed) op.session.execute({ op: "replace_heights", data, label }, author);
@@ -1892,9 +1907,14 @@ export class Hub {
           return;
         case "open_project":
           return this.openProject(msg.id);
+        case "picture_palette": {
+          try { this.send(ws, { t: "palette", swatches: await this.cityPicturePalette({ ...(msg.area && { area: msg.area }) }) }); }
+          catch (e) { this.send(ws, { t: "palette", swatches: [], error: (e as Error).message }); }
+          return;
+        }
         case "read_picture": {
           try {
-            const r = await this.readCityPicture({ area: msg.area, roofs: msg.roofs, ground: msg.ground, tolerance: msg.tolerance });
+            const r = await this.readCityPicture({ area: msg.area, roofs: msg.roofs, ground: msg.ground, tolerance: msg.tolerance, ...(msg.huts && ROOF_STYLES.includes(msg.huts) && { huts: msg.huts }) });
             this.send(ws, { t: "picture_read", buildings: r.buildings, skipped: r.skipped, alreadyThere: r.alreadyThere });
           } catch (e) { this.send(ws, { t: "picture_read", error: (e as Error).message }); }
           return;
@@ -2259,6 +2279,7 @@ export class Hub {
       readCityWater: (o) => self.readCityWater(o),
       paintCityCells: (runs, label) => self.paintCityCells(runs, label, "claude"),
       cityWater: (req, label) => self.cityWater(req, "claude", label),
+      cityPicturePalette: (o) => self.cityPicturePalette(o),
       cityGroundFromPicture: (only) => self.cityGroundFromPicture("claude", only),
       compareTrace: (o) => self.compareCityTrace(o),
       createBattleFromCity: async (o) => {
@@ -2413,7 +2434,7 @@ export class Hub {
       setSelection: refuse,
       saveCheckpoint: undefined, restoreCheckpoint: undefined, carveValleys: undefined, drawRiver: undefined, createRegional: undefined, levels: undefined, exportBattle: undefined,
       drainLake: undefined, checkpointHeights: undefined, duplicateMap: undefined,
-      readCityPicture: undefined, readCityStreets: undefined, readCityWater: undefined, paintCityCells: undefined, cityWater: undefined, cityGroundFromPicture: undefined, compareTrace: undefined, createBattleHere: undefined, createCityHere: undefined, createBattleFromCity: undefined,
+      readCityPicture: undefined, readCityStreets: undefined, readCityWater: undefined, paintCityCells: undefined, cityWater: undefined, cityPicturePalette: undefined, cityGroundFromPicture: undefined, compareTrace: undefined, createBattleHere: undefined, createCityHere: undefined, createBattleFromCity: undefined,
     };
   }
 

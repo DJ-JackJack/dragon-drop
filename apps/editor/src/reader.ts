@@ -26,6 +26,8 @@ export interface ReaderState {
   roofs: { x: number; y: number; look: RoofStyle; rgb: RGB; deep?: boolean }[];
   ground: { x: number; y: number; rgb: RGB }[];
   tolerance: number;
+  /** Buildings: also read huts drawn only as ink outlines (thatched). */
+  huts: boolean;
   busy: boolean;
   /** What the last Find found (metres), waiting to be accepted. */
   found: { points: Pt[]; look: RoofStyle }[] | null;
@@ -40,7 +42,7 @@ export interface ReaderState {
 /** As many as Claude's read_picture_buildings takes. */
 export const MAX_ROOFS = 12, MAX_GROUND = 24;
 
-const EMPTY: ReaderState = { on: false, what: "buildings", step: "area", area: null, roofs: [], ground: [], tolerance: 0.5, busy: false, found: null, foundStreets: null, foundWater: null, note: "", drag: null };
+const EMPTY: ReaderState = { on: false, what: "buildings", step: "area", area: null, roofs: [], ground: [], tolerance: 0.5, huts: false, busy: false, found: null, foundStreets: null, foundWater: null, note: "", drag: null };
 const NOTHING_FOUND = { found: null, foundStreets: null, foundWater: null };
 
 class ReaderController {
@@ -85,13 +87,14 @@ class ReaderController {
   removeRoof(i: number) { this.set({ roofs: this.state.roofs.filter((_, k) => k !== i), ...NOTHING_FOUND }); }
   removeGround(i: number) { this.set({ ground: this.state.ground.filter((_, k) => k !== i), ...NOTHING_FOUND }); }
   setTolerance(t: number) { this.set({ tolerance: t }); }
+  setHuts(on: boolean) { this.set({ huts: on }); }
 
   find() {
     const s = this.state;
     if (!s.roofs.length || s.busy) return;
     this.set({ busy: true, note: "Reading the picture…", ...NOTHING_FOUND });
     const ground = s.ground.map(({ x, y }) => [x, y] as Pt);
-    if (s.what === "buildings") store.send({ t: "read_picture", area: s.area ?? [], roofs: s.roofs.map(({ x, y, look }) => ({ x, y, look })), ground, tolerance: s.tolerance });
+    if (s.what === "buildings") store.send({ t: "read_picture", area: s.area ?? [], roofs: s.roofs.map(({ x, y, look }) => ({ x, y, look })), ground, tolerance: s.tolerance, ...(s.huts && { huts: "thatch" as const }) });
     else store.send({ t: "read_picture_as", what: s.what, area: s.area ?? [], samples: s.roofs.map(({ x, y, deep }) => ({ x, y, ...(s.what === "water" && { material: deep === false ? 7 : 8 }) })), ground, tolerance: s.tolerance });
   }
   /** The server's answer (store.ts passes it on). */

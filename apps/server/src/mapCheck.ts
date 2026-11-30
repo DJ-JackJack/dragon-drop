@@ -60,6 +60,7 @@ export function cityMapProblems(doc: MapDoc): MapProblem[] {
   add(rep.dead_end_main_streets, "A main street ends nowhere.", "# main streets end nowhere.", 30);
   add({ count: rep.long_bridges.count, examples: rep.long_bridges.examples }, "A long bridge.", "# long bridges.", 30);
   add(rep.fords_on_main_streets, "A main street crosses water by a ford.", "# main streets cross water by fords.", 30);
+  add(rep.trees_on_buildings, "A tree stands on a building.", "# groups of trees stand on buildings.");
   for (const w of rep.walls.rings_without_gate) out.push({ what: "A ring wall with no gate: no street crosses it, so there is no way in.", id: w.id, box: around(w.at[0], w.at[1], 40) });
   return out;
 }

@@ -78,6 +78,18 @@ export function CityToolBar({ ui, onUi }: { ui: CityUi; onUi: (p: Partial<CityUi
         </>
       )}
       {ui.tool === "reveal" && <RevealToolBar />}
+      {ui.tool === "cityfill" && (
+        <>
+          <span className="muted" data-testid="city-fill-examples">{ui.fillExamples.length ? `Like ${ui.fillExamples.length} building${ui.fillExamples.length === 1 ? "" : "s"}` : "Select the buildings to copy first (Select tool), then Fill an area like these"}</span>
+          <label className="slider" title="How close together, against the examples' own spacing">
+            <span>Density <b>{Math.round(ui.fillDensity * 100)}</b>%</span>
+            <input type="range" min={0.5} max={1.5} step={0.05} value={ui.fillDensity} onChange={(e) => onUi({ fillDensity: Number(e.target.value) })} data-testid="city-fill-density" />
+          </label>
+          <label className="check" title="Line the area's outline first, facing it, as a block between streets fills; then the inside">
+            <input type="checkbox" checked={ui.fillEdge} onChange={(e) => onUi({ fillEdge: e.target.checked })} data-testid="city-fill-edge" /> The edge first
+          </label>
+        </>
+      )}
       {building && (
         <>
           <div className="seg" role="group" aria-label="Roof look" data-testid="city-roofs">
@@ -254,7 +266,7 @@ export function CitySummary({ meta, features, ui, onUi, labelSize = 1, onLabelSi
   if (!c) return null;
   const row = (k: string, v: string) => <div className="kv" key={k}><span>{k}</span><b>{v}</b></div>;
   const climate = cityClimate(c), preset = climatePreset(climate);
-  const setCity = (patch: { climate?: CityClimate; elevation?: number }, label: string) => store.send({ t: "cmd", cmd: { op: "set_meta", patch: { city: { ...c, ...patch } } }, label });
+  const setCity = (patch: { climate?: CityClimate; elevation?: number; roofLook?: "pictures" | "painted" }, label: string) => store.send({ t: "cmd", cmd: { op: "set_meta", patch: { city: { ...c, ...patch } } }, label });
   return (
     <>
       <section data-testid="city-summary">
@@ -293,6 +305,13 @@ export function CitySummary({ meta, features, ui, onUi, labelSize = 1, onLabelSi
             onBlur={(e) => { const u = unitsNow(), v = Math.round(Number(e.target.value)), m = Math.round(toM(v, u)); if (Number.isFinite(v) && m !== (c.elevation ?? 0)) setCity({ elevation: Math.max(-500, Math.min(9000, m)) }, `Height above the sea: ${v} ${lenUnit(u)}`); }} />
         </label>
         <LandStartBox spec={c} land={features.land ?? []} onUi={onUi} />
+        <div className="field" title="How every roof is drawn: a picture from your asset packs where one fits, or painted like a hand-drawn town map (flat colour, ridge and hip lines, a dark edge)">
+          Roofs
+          <div className="seg" role="group" aria-label="How the roofs are drawn" data-testid="city-roof-look">
+            <button className={c.roofLook !== "painted" ? "on" : ""} onClick={() => c.roofLook === "painted" && setCity({ roofLook: "pictures" }, "Roofs: pictures")} data-testid="city-roof-look-pictures">Pictures</button>
+            <button className={c.roofLook === "painted" ? "on" : ""} onClick={() => c.roofLook !== "painted" && setCity({ roofLook: "painted" }, "Roofs: painted")} data-testid="city-roof-look-painted">Painted</button>
+          </div>
+        </div>
         <GroundPanel spec={c} hasTrace={!!features.trace} />
         <h3>Layers</h3>
         <label className="check eye"><input type="checkbox" checked={ui.contours} onChange={(e) => onUi({ contours: e.target.checked })} data-testid="city-contours" /> Contour lines</label>
@@ -365,12 +384,16 @@ export function CityInspector({ features, ui, onUi }: { features: Features; ui: 
       return { ...rest, roof: look, ...(pic && { asset: pic.asset, tile: pic.tile }) };
     }),
   }, `Roof: ${ROOF_STYLE_NAMES[look]}`);
-  if (buildings.length === 1 && !streets.length) return <BuildingEditor b={buildings[0]} roofSource={ui.roofSource} onClear={clear} onRemove={remove} />;
+  const fillButton = buildings.length > 0 && (
+    <div className="row"><button onClick={() => onUi({ tool: "cityfill", fillExamples: buildings.map((b) => b.id) })} title="Fill an area with buildings like these: their sizes, turns, spacing and roofs" data-testid="city-fill-like">Fill an area like {buildings.length === 1 ? "this" : "these"}…</button></div>
+  );
+  if (buildings.length === 1 && !streets.length) return <><BuildingEditor b={buildings[0]} roofSource={ui.roofSource} onClear={clear} onRemove={remove} />{fillButton}</>;
   if (streets.length === 1 && !buildings.length) return <StreetEditor s={streets[0]} onClear={clear} onRemove={remove} />;
   return (
     <section data-testid="city-inspector">
       <h3>{total} selected</h3>
       <p className="muted">{buildings.length} building{buildings.length === 1 ? "" : "s"}, {streets.length} street{streets.length === 1 ? "" : "s"}{walls.length ? `, ${walls.length} wall${walls.length === 1 ? "" : "s"}` : ""}{trees.length ? `, ${trees.length} group${trees.length === 1 ? "" : "s"} of trees` : ""}. Drag to move them together.</p>
+      {fillButton}
       {buildings.length > 0 && (
         <>
           <label className="field">Roof for all the buildings

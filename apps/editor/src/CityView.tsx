@@ -12,7 +12,7 @@ import {
   landAt, landGrid, landShade, newFeatureId, streetBridges, opaqueRowCount, pointInPolygon, pointsBounds, polygonCentroid, rectPolygon, roofTurn, snowCover, streetWidthFor, treeColour, treeCrowns,
   viewKeyAction, groundCellColours, groundLooks, groundTextures, gradientShade, textureDetail, type MapDoc, squareScore,
   fmtHeight, fmtLen, fmtTable, scaleLength,
-  LAND_BRUSHES, type LandBrush, type LandBrushMode, type LandGrid, type LandSculpt, LandSculptEdit, hasLand, landHeightAt, landShadeBox, landformGrid, primeLandGrid, sculptGeom, sculptKey, sculptOnGround,
+  HIP_ASPECT, fillLike, LAND_BRUSHES, type LandBrush, type LandBrushMode, type LandGrid, type LandSculpt, LandSculptEdit, hasLand, landHeightAt, landShadeBox, landformGrid, primeLandGrid, sculptGeom, sculptKey, sculptOnGround,
 } from "@mapmaker/core";
 import { type CityUi, DEFAULT_HOUSE, cityViewBox, isLandBrush, landName, removeSelected, selectedOf, sendCityFeatures } from "./cityUi.ts";
 import { assetUrl } from "./assetsApi.ts";
@@ -86,6 +86,19 @@ function ridgeOf(pts: Pt[]): [number, number, number, number] {
   return [cx - dir[0] * half, cy - dir[1] * half, cx + dir[0] * half, cy + dir[1] * half];
 }
 
+/** A painted, near-square four-cornered roof as a hipped one (core battleRoof.ts HIP_ASPECT): its short ridge and the hip lines from each corner to it, or null. */
+function hipOf(pts: Pt[]): { ridge: [Pt, Pt]; hips: [Pt, Pt][] } | null {
+  if (pts.length !== 4) return null;
+  const side = (i: number) => Math.hypot(pts[(i + 1) % 4][0] - pts[i][0], pts[(i + 1) % 4][1] - pts[i][1]);
+  const a = side(0), b = side(1), long = Math.max(a, b), short = Math.min(a, b);
+  if (short <= 0 || long / short > HIP_ASPECT) return null;
+  const k = a >= b ? 0 : 1, ex = (pts[k + 1][0] - pts[k][0]) / long, ey = (pts[k + 1][1] - pts[k][1]) / long;
+  const cx = pts.reduce((s, p) => s + p[0], 0) / 4, cy = pts.reduce((s, p) => s + p[1], 0) / 4, R = (long - short) / 2;
+  const r0: Pt = [cx - ex * R, cy - ey * R], r1: Pt = [cx + ex * R, cy + ey * R];
+  const near = (p: Pt): Pt => (Math.hypot(p[0] - r0[0], p[1] - r0[1]) <= Math.hypot(p[0] - r1[0], p[1] - r1[1]) ? r0 : r1);
+  return { ridge: [r0, r1], hips: pts.map((p) => [p, near(p)] as [Pt, Pt]) };
+}
+
 /** The slopes of a pitched roof: its middle, the direction across the ridge pointing toward the light (the top left), and how far the roof reaches that way. */
 function slopeOf(pts: Pt[], ridge: [number, number, number, number]): [number, number, number, number, number] {
   const rx = ridge[2] - ridge[0], ry = ridge[3] - ridge[1], l = Math.hypot(rx, ry) || 1;
@@ -120,6 +133,8 @@ export function CityView({ meta, features, ui, onUi, labelScale = 1, children }:
   /** Points of a river's course being clicked out (the Water tool), or of a line for the AI or the quick buttons (the Line tool). */
   const waterDraft = useRef<Pt[] | null>(null);
   const lineDraft = useRef<Pt[] | null>(null);
+  /** The outline of an area being filled like the chosen examples (the Fill like tool). */
+  const fillDraft = useRef<Pt[] | null>(null);
   /**
    * Land being brushed (the Land tool's brushes, core cityLandSculpt.ts): the brushing being made, and the land's heights and shading kept up to date in the boxes brushed,
    * so the picture follows the brush. Kept after letting go (`sent`: the brushing it will be) until the edit comes back.
@@ -350,11 +365,14 @@ export function CityView({ meta, features, ui, onUi, labelScale = 1, children }:
       const sx0 = r ? Math.max(0, r.x - 1) : 0, sy0 = r ? Math.max(0, r.y - 1) : 0, sx1 = r ? Math.min(W, r.x + r.w + 1) : W, sy1 = r ? Math.min(H, r.y + r.h + 1) : H;
       if (sx1 > sx0 && sy1 > sy0) {
         const doc = { meta: m, height: hf, features: featRef.current } as unknown as MapDoc, g = groundCellColours(doc, { x: sx0, y: sy0, w: sx1 - sx0, h: sy1 - sy0 });
+        // (the land's shading too, as on the plain ground and as the server draws it: a textured kind kept its gradient but lost the hills' light and shade)
+        const tl = liveLand.current?.grid ?? landGrid({ meta: m, features: featRef.current }), tshade = tl && tl.w === W && tl.h === H ? (liveLand.current?.shade ?? landShade(tl)) : null;
         const sd = new ImageData(g.w, g.h);
         for (let y = 0; y < g.h; y++) for (let x = 0; x < g.w; x++) {
           const id = Math.round(hf.data[(y + g.y) * W + x + g.x]), q = (y * g.w + x) * 3, o = (y * g.w + x) * 4;
           const sh = looks[id]?.texture ? gradientShade([g.rgb[q], g.rgb[q + 1], g.rgb[q + 2]], looks[id].colour) : [128, 128, 128];
-          sd.data[o] = sh[0]; sd.data[o + 1] = sh[1]; sd.data[o + 2] = sh[2]; sd.data[o + 3] = 255;
+          const k = tshade && looks[id]?.texture ? tshade[(y + g.y) * W + x + g.x] : 1;
+          sd.data[o] = sh[0] * k; sd.data[o + 1] = sh[1] * k; sd.data[o + 2] = sh[2] * k; sd.data[o + 3] = 255;
         }
         shadeRef.current.getContext("2d")!.putImageData(sd, g.x, g.y);
       }
@@ -483,8 +501,8 @@ export function CityView({ meta, features, ui, onUi, labelScale = 1, children }:
     const climate = cityClimate(spec);
     drawTrees(ctx, v, f.trees ?? [], climate, dx, dy, vx0, vy0, vx1, vy1);
 
-    // buildings: a soft shadow, the roof in its own colour with a ridge, and a dark outline
-    const detail = v.scale >= 1.4, shadow = Math.min(4, 0.45 * v.scale);
+    // buildings: a soft shadow, the roof in its own colour with a ridge, and a dark outline (painted roofs: flat colour, hipped when near square, a darker edge)
+    const detail = v.scale >= 1.4, shadow = Math.min(4, 0.45 * v.scale), painted = m?.city?.roofLook === "painted";
     const path = (pts: [number, number][], ddx: number, ddy: number, sx = 0, sy = 0) => { ctx.beginPath(); pts.forEach(([x, y], i) => (i ? ctx.lineTo(px(x + ddx) + sx, py(y + ddy) + sy) : ctx.moveTo(px(x + ddx) + sx, py(y + ddy) + sy))); ctx.closePath(); };
     const bs: MapBuilding[] = [];
     for (const b of f.buildings ?? []) { const c = infoOf(b), ox = dx(b.id), oy = dy(b.id); if (c.x1 + ox >= vx0 && c.x0 + ox <= vx1 && c.y1 + oy >= vy0 && c.y0 + oy <= vy1) bs.push(b); }
@@ -493,15 +511,17 @@ export function CityView({ meta, features, ui, onUi, labelScale = 1, children }:
     for (const b of bs) {
       path(b.points, dx(b.id), dy(b.id));
       // a roof picture of the packs, tiled across the roof turned to its ridge (as the server draws it), or its average colour when too small to see; else the look
-      const info = infoOf(b), pic = b.asset ? roofPicture(b.asset) : null;
+      const info = infoOf(b), pic = b.asset && !painted ? roofPicture(b.asset) : null;
       if (pic && v.scale >= 0.9) {
         const k = (b.tile ?? 6) * v.scale;
         pic.pattern.setTransform(new DOMMatrix().translate(px(0), py(0)).rotate((info.turn * 180) / Math.PI).scale(k / pic.w, k / pic.h));
         ctx.fillStyle = pic.pattern;
       } else ctx.fillStyle = pic ? pic.avg : info.fill;
       ctx.fill();
-      ctx.strokeStyle = "rgba(0,0,0,0.5)"; ctx.stroke();
+      if (painted) { ctx.lineWidth = 1.4; ctx.strokeStyle = "rgba(0,0,0,0.75)"; } else { ctx.lineWidth = 1; ctx.strokeStyle = "rgba(0,0,0,0.5)"; }
+      ctx.stroke();
     }
+    ctx.lineWidth = 1;
     // snow lying on the roofs in a cold climate
     const snow = snowCover(climate);
     if (snow > 0) { ctx.fillStyle = `rgba(236,241,247,${(snow * 0.55).toFixed(3)})`; for (const b of bs) { path(b.points, dx(b.id), dy(b.id)); ctx.fill(); } }
@@ -521,8 +541,17 @@ export function CityView({ meta, features, ui, onUi, labelScale = 1, children }:
       ctx.lineWidth = 1;
       for (const b of bs) {
         if (b.flat) continue;
-        const [x0, y0, x1, y1] = infoOf(b).ridge, ox = dx(b.id), oy = dy(b.id);
-        ctx.beginPath(); ctx.moveTo(px(x0 + ox), py(y0 + oy)); ctx.lineTo(px(x1 + ox), py(y1 + oy)); ctx.strokeStyle = "rgba(0,0,0,0.3)"; ctx.stroke();
+        const ox = dx(b.id), oy = dy(b.id), hip = painted ? hipOf(b.points as Pt[]) : null;
+        if (hip) {
+          // a hipped roof: a short ridge, and a hip line from each corner to it
+          ctx.beginPath();
+          ctx.moveTo(px(hip.ridge[0][0] + ox), py(hip.ridge[0][1] + oy)); ctx.lineTo(px(hip.ridge[1][0] + ox), py(hip.ridge[1][1] + oy));
+          for (const [[ax, ay], [bx, by]] of hip.hips) { ctx.moveTo(px(ax + ox), py(ay + oy)); ctx.lineTo(px(bx + ox), py(by + oy)); }
+          ctx.strokeStyle = "rgba(0,0,0,0.45)"; ctx.stroke();
+          continue;
+        }
+        const [x0, y0, x1, y1] = infoOf(b).ridge;
+        ctx.beginPath(); ctx.moveTo(px(x0 + ox), py(y0 + oy)); ctx.lineTo(px(x1 + ox), py(y1 + oy)); ctx.strokeStyle = painted ? "rgba(0,0,0,0.45)" : "rgba(0,0,0,0.3)"; ctx.stroke();
         ctx.beginPath(); ctx.moveTo(px(x0 + ox) + 1, py(y0 + oy) + 1); ctx.lineTo(px(x1 + ox) + 1, py(y1 + oy) + 1); ctx.strokeStyle = "rgba(255,255,255,0.2)"; ctx.stroke();
       }
     }
@@ -924,6 +953,12 @@ export function CityView({ meta, features, ui, onUi, labelScale = 1, children }:
         line(streetDraft.current, false, GOLD, 1.2, [5, 4]);
         for (const [x, y] of streetDraft.current) { ctx.beginPath(); ctx.arc(px(x), py(y), 3.5, 0, Math.PI * 2); ctx.fillStyle = GOLD; ctx.fill(); }
       }
+      if (o.tool === "cityfill" && fillDraft.current?.length) {
+        const pts = fillDraft.current;
+        line([...pts, [m.x, m.y]], false, GOLD, 1.8, [8, 5]);
+        if (pts.length >= 2) line([[m.x, m.y], pts[0]], false, "rgba(255,224,120,0.45)", 1.2, [3, 4]);
+        for (const [x, y] of pts) { ctx.beginPath(); ctx.arc(px(x), py(y), 3.5, 0, Math.PI * 2); ctx.fillStyle = GOLD; ctx.fill(); }
+      }
       if (o.tool === "district" && districtDraft.current?.length) {
         const pts = districtDraft.current;
         line([...pts, [m.x, m.y]], false, GOLD, 1.8, [8, 5]);
@@ -1191,6 +1226,19 @@ export function CityView({ meta, features, ui, onUi, labelScale = 1, children }:
     requestDraw();
     if (pts && pts.length >= 2) store.setSelection({ kind: "line", points: pts });
   }
+  /** Fill the outline clicked out with buildings like the chosen examples (core cityFill.ts): one edit. */
+  function finishFill() {
+    const pts = fillDraft.current, o = uiRef.current, f = featRef.current, m = metaRef.current;
+    fillDraft.current = null;
+    requestDraw();
+    if (!pts || pts.length < 3 || !m?.city || !store.heights) return;
+    const by = new Map((f.buildings ?? []).map((b) => [b.id, b])), examples = o.fillExamples.flatMap((id) => (by.has(id) ? [by.get(id)!] : []));
+    if (!examples.length) { store.note("Select the buildings to copy first (with the Select tool), then press Fill an area like these."); return; }
+    const doc = { meta: m, height: store.heights, features: f } as unknown as MapDoc;
+    const made = fillLike(doc, pts, examples, { newId: () => newFeatureId("b"), density: o.fillDensity, edgeFirst: o.fillEdge, seed: Math.floor(Math.random() * 2 ** 31) });
+    if (!made.length) { store.note("Nothing fitted there: the area is full, on water or streets, or too small for buildings that size."); return; }
+    sendCityFeatures({ upsertBuildings: made }, `Fill an area like these (${made.length})`);
+  }
   /** The Water tool's river, along the points clicked out. */
   function finishWater() {
     const pts = waterDraft.current, o = uiRef.current;
@@ -1309,7 +1357,7 @@ export function CityView({ meta, features, ui, onUi, labelScale = 1, children }:
   useEffect(() => focusBus.listen((b) => { const w = wrapRef.current; if (!w) return; viewRef.current = viewForBox(viewRef.current, b, w.clientWidth, w.clientHeight, 4, MIN_ZOOM); requestDraw(); }), [requestDraw]);
   useEffect(() => { if (meta && store.heights && fittedFor.current !== meta.id) paintGround(null); }, [meta, paintGround]);
   useEffect(() => { requestDraw(); }, [features, ui, meta, labelScale, compareView, selectionNow, requestDraw]);
-  useEffect(() => { outline.current = null; streetDraft.current = null; landDraft.current = null; treeDraft.current = null; wallDraft.current = null; districtDraft.current = null; waterDraft.current = null; lineDraft.current = null; requestDraw(); }, [ui.tool, ui.landMode, ui.treeKind, ui.waterMode, requestDraw]);
+  useEffect(() => { outline.current = null; streetDraft.current = null; landDraft.current = null; treeDraft.current = null; wallDraft.current = null; districtDraft.current = null; waterDraft.current = null; lineDraft.current = null; fillDraft.current = null; requestDraw(); }, [ui.tool, ui.landMode, ui.treeKind, ui.waterMode, requestDraw]);
   // the land or the climate changed: the ground's colours and shading with it
   const groundKey = groundKeyOf(features.land, features.landSculpt, meta?.city);
   useEffect(() => {
@@ -1334,9 +1382,9 @@ export function CityView({ meta, features, ui, onUi, labelScale = 1, children }:
       const o = uiRef.current;
       // the ruler: Enter finishes the route, Escape clears it, Backspace takes back the last point
       if (o.tool === "measure" && measureCtl.key(e)) { e.preventDefault(); requestDraw(); return; }
-      const draft = o.tool === "outline" ? outline : o.tool === "street" ? streetDraft : o.tool === "hills" ? landDraft : o.tool === "trees" ? treeDraft : o.tool === "citywall" ? wallDraft : o.tool === "district" ? districtDraft : o.tool === "citywater" ? waterDraft : o.tool === "cityline" ? lineDraft : null;
+      const draft = o.tool === "outline" ? outline : o.tool === "street" ? streetDraft : o.tool === "hills" ? landDraft : o.tool === "trees" ? treeDraft : o.tool === "citywall" ? wallDraft : o.tool === "district" ? districtDraft : o.tool === "citywater" ? waterDraft : o.tool === "cityline" ? lineDraft : o.tool === "cityfill" ? fillDraft : null;
       if (draft?.current) {
-        if (e.key === "Enter") (o.tool === "outline" ? finishOutline : o.tool === "street" ? finishStreet : o.tool === "hills" ? finishLand : o.tool === "citywall" ? () => finishWall(false) : o.tool === "district" ? () => void finishDistrict() : o.tool === "citywater" ? finishWater : o.tool === "cityline" ? finishLine : finishTrees)();
+        if (e.key === "Enter") (o.tool === "outline" ? finishOutline : o.tool === "street" ? finishStreet : o.tool === "hills" ? finishLand : o.tool === "citywall" ? () => finishWall(false) : o.tool === "district" ? () => void finishDistrict() : o.tool === "citywater" ? finishWater : o.tool === "cityline" ? finishLine : o.tool === "cityfill" ? finishFill : finishTrees)();
         else if (e.key === "Escape") draft.current = null;
         else if (e.key === "Backspace" || e.key === "Delete") { draft.current.pop(); if (!draft.current.length) draft.current = null; }
         else return;
@@ -1447,6 +1495,13 @@ export function CityView({ meta, features, ui, onUi, labelScale = 1, children }:
     if (o.tool === "hills" && isLandBrush(o.landMode)) {
       startLandStroke(q.x, q.y);
       drag.current = { mode: "sculpt", ...base };
+      return;
+    }
+    if (o.tool === "cityfill") {
+      const pts = fillDraft.current ?? [];
+      const nearFirst = pts.length >= 3 && Math.hypot((pts[0][0] - q.x) * v.scale, (pts[0][1] - q.y) * v.scale) < 10;
+      if (nearFirst || (dbl && pts.length >= 3)) finishFill(); else if (!dbl) fillDraft.current = [...pts, [q.x, q.y]];
+      requestDraw();
       return;
     }
     if (o.tool === "cityline") {

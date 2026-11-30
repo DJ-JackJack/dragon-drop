@@ -117,6 +117,9 @@ export const MATERIALS: BattleMaterial[] = [
   { id: 13, name: "rock", colour: [112, 108, 102] },
   { id: 14, name: "mud", colour: [84, 62, 42] },
   { id: 15, name: "forest floor", colour: [66, 76, 40] },
+  // (settlements: the open land round a town, its own colour beside the town's grass)
+  { id: 16, name: "meadow", colour: [118, 150, 74] },
+  { id: 17, name: "field", colour: [176, 156, 92] },
 ];
 
 export function materialByName(name: string): BattleMaterial | undefined {
@@ -429,6 +432,17 @@ const TEXTURES: Record<number, TextureFn> = {
     const base = mix([50, 66, 32], [86, 82, 42], fbm(u, v, 6, 6, 5, 26));
     const leaf = pnoise((u / TILE) * 96, (v / TILE) * 96, 96, 96, 27);
     return scale3(leaf > 0.72 ? mix(base, [128, 96, 44], 0.55) : base, 0.88 + 0.24 * pnoise((u / TILE) * 160, (v / TILE) * 160, 160, 160, 28));
+  },
+  16: (u, v) => { // meadow: longer, lighter grass with flecks of flowers
+    const base = mix([96, 136, 60], [138, 166, 84], fbm(u, v, 5, 5, 5, 111));
+    const fleck = hash(Math.floor(u / 3), Math.floor(v / 3), 112);
+    const flower: RGB3 = fleck > 0.985 ? [236, 224, 120] : fleck > 0.975 ? [232, 236, 240] : fleck > 0.968 ? [196, 120, 170] : base;
+    return scale3(flower, 0.9 + 0.2 * pnoise((u / TILE) * 128, (v / TILE) * 128, 128, 128, 113));
+  },
+  17: (u, v) => { // a field: rows of ripe grain with darker furrows between
+    const row = mod(v, 16), furrow = row < 3 ? 0.72 : 1;
+    const base = mix([164, 140, 76], [196, 172, 100], fbm(u, v, 5, 5, 4, 121));
+    return scale3(base, furrow * (0.92 + 0.16 * pnoise((u / TILE) * 160, (v / TILE) * 16, 160, 16, 122)));
   },
   12: (u, v) => {
     const vein = Math.pow(1 - Math.abs(fbm(u, v, 3, 3, 5, 101) - 0.5) * 2, 8);

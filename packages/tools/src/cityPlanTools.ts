@@ -5,7 +5,7 @@
 import { z } from "zod";
 import {
   BUILDING_KINDS, type MapBuilding, type MapStreet, ROOF_STYLES, STREET_CHARACTERS, STREET_KINDS, type StreetCharacterId, chooseRoof, citySpec, cityProblems, cleanBuilding, cleanStreet,
-  isCity, newFeatureId, planFrontage, routeStreet, streetBridges, streetWidthFor,
+  isCity, newFeatureId, planFrontage, routeStreet, streetBridges, streetWidthFor, fillLike,
 } from "@mapmaker/core";
 import type { ToolContext, ToolResult } from "./tools.ts";
 import { GENERATOR_TOOLS } from "./generatorTools.ts";
@@ -19,6 +19,31 @@ function needCity(ctx: ToolContext): ToolResult | null {
 const weights = (keys: readonly string[]) => z.record(z.string(), z.number().min(0)).refine((o) => Object.keys(o).every((k) => keys.includes(k)), { message: `keys are ${keys.join(", ")}` });
 
 export const CITY_PLAN_TOOLS = [
+  define({
+    name: "fill_like_these",
+    description:
+      "Fill an area of the settlement with buildings like a few examples already on the map (market stalls, a shanty town, the houses of a block the picture reader didn't find): " +
+      "their sizes, turns, spacing and roofs, every spot kept off water, streets, walls, other buildings and steep ground. edge_first lines the area's outline first, facing it, " +
+      "as a block between streets fills, then the inside. density 0.5 (sparse) to 1.5 (crowded) against the examples' own spacing. One edit; compare_to_trace after it on a redraw.",
+    schema: z.object({
+      area: z.array(Pt).min(3).max(500).describe("The area's outline, metres"),
+      examples: z.array(z.string()).min(1).max(20).describe("Ids of buildings to copy (list_buildings, or what the DM selected)"),
+      density: z.number().min(0.5).max(1.5).optional(),
+      edge_first: z.boolean().optional(),
+      seed: z.number().int().optional(),
+    }),
+    async run(ctx, i) {
+      const bad = needCity(ctx); if (bad) return bad;
+      const doc = ctx.session().doc, by = new Map((doc.features?.buildings ?? []).map((b) => [b.id, b]));
+      const examples = i.examples.flatMap((id) => (by.has(id) ? [by.get(id)!] : []));
+      if (!examples.length) return fail("None of those ids is a building. list_buildings lists them.");
+      const made = fillLike(doc, i.area as [number, number][], examples, { newId: () => newFeatureId("b"), density: i.density, edgeFirst: i.edge_first, seed: i.seed });
+      if (!made.length) return fail("Nothing fitted: the area is full, on water or streets, or too small for buildings that size.");
+      const r = ctx.execute({ op: "features", patch: { upsertBuildings: made } }, `Fill an area like these (${made.length})`);
+      return json({ change: r.seq, added: made.length });
+    },
+  }),
+
   define({
     name: "line_streets",
     description:

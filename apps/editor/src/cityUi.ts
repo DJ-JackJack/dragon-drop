@@ -2,7 +2,7 @@
 import type { BuildingKind, CityLabelKind, CityWallKind, Features, FeaturesPatch, LandBrushMode, MapBuilding, MapCityWall, MapDistrict, MapLabel, MapLandform, MapStreet, MapTrees, RoofStyle, StreetKind, TreeGroup, TreeSpecies } from "@mapmaker/core";
 import { store } from "./store.ts";
 
-export type CityTool = "pan" | "select" | "measure" | "building" | "outline" | "street" | "citywall" | "ground" | "hills" | "citywater" | "trees" | "citylabel" | "district" | "citybattle" | "reveal" | "cityline";
+export type CityTool = "pan" | "select" | "measure" | "building" | "outline" | "street" | "citywall" | "ground" | "hills" | "citywater" | "trees" | "citylabel" | "district" | "citybattle" | "reveal" | "cityline" | "cityfill";
 
 /** The Land tool's shapes: a hill (a click, or a drag for its size), a ridge or valley (points along it), a plateau or hollow (an outline), a slope (a drag from low to high). */
 export type LandShape = "hill" | "ridge" | "valley" | "plateau" | "hollow" | "slope";
@@ -49,6 +49,10 @@ export interface CityUi {
   waterMode: WaterMode;
   waterWidth: number;
   waterDepth: number;
+  /** Fill like these: the example buildings, how close together (0.5 to 1.5) and whether the outline's edge is lined first. */
+  fillExamples: string[];
+  fillDensity: number;
+  fillEdge: boolean;
   /** The Trees tool: what it plants, the crown size (metres, 0 for the usual) and the kind of tree ("" for the climate's mix). */
   treeKind: TreeGroup;
   treeSize: number;
@@ -67,7 +71,7 @@ export interface CityUi {
 
 export const defaultCityUi: CityUi = {
   tool: "pan", selected: [], roof: "slate", roofSource: "assets", roofPick: null, kind: "house", angle: 0, streetKind: "street", streetBridge: "auto", material: 4, brush: 6,
-  landMode: "raise", landHeight: 15, landSize: 80, landBrush: 30, landStrength: 2, landShare: 0.6, waterMode: "lake", waterWidth: 8, waterDepth: 1.5, treeKind: "wood", treeSize: 0, treeSpecies: "", wallKind: "stone", wallTowers: 40, labelKind: "district", labelSize: 1, contours: true, names: true,
+  landMode: "raise", landHeight: 15, landSize: 80, landBrush: 30, landStrength: 2, landShare: 0.6, waterMode: "lake", waterWidth: 8, waterDepth: 1.5, fillExamples: [], fillDensity: 1, fillEdge: true, treeKind: "wood", treeSize: 0, treeSpecies: "", wallKind: "stone", wallTowers: 40, labelKind: "district", labelSize: 1, contours: true, names: true,
 };
 
 export const CITY_TOOL_GROUPS: { name: string; tools: { id: CityTool; label: string; key: string; tip: string }[] }[] = [
@@ -81,6 +85,7 @@ export const CITY_TOOL_GROUPS: { name: string; tools: { id: CityTool; label: str
     { id: "building", label: "Building", key: "B", tip: "Click to place a house; drag a rectangle to size one. Q and E turn it (15° at a time)" },
     { id: "outline", label: "Outline", key: "O", tip: "Click the corners of a building of any shape. Double-click, click the first corner or press Enter to finish; Backspace drops a corner, Esc cancels" },
     { id: "street", label: "Street", key: "S", tip: "Click the points a street passes through; double-click or press Enter to finish. Backspace drops a point, Esc cancels" },
+    { id: "cityfill", label: "Fill like", key: "", tip: "Fill an area with buildings like some you selected: click the area's corners, double-click, click the first corner or press Enter to fill it (no key)" },
     { id: "citywall", label: "Wall", key: "W", tip: "Click the points of a town wall: click the first point to close it into a ring, or double-click or press Enter to end it. A gate appears wherever a street crosses it" },
   ] },
   { name: "Land", tools: [
