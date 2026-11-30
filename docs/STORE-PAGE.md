@@ -50,7 +50,7 @@ is **Yes**:
 |---|---|---|
 | Code | **Yes** | Most of the program's code was written by an AI coding assistant (Claude Code), directed, tested and reviewed by the developer. |
 | Text & dialog | **Yes** | The program's wording, help pages and guides were drafted with the same assistant. |
-| Graphics | **Yes** (see the note) | The ~70 place markers (castle, temple, blacksmith...) are small vector drawings that the assistant wrote as code. The maps themselves are **not** generated images: the program paints them with its own algorithms from the terrain, climate and rivers (no image model, nothing downloaded). **[Check: who made the app icon?]** The store screenshots are of the program itself. |
+| Graphics | **Yes** (see the note) | The ~70 place markers (castle, temple, blacksmith...) are small vector drawings that the assistant wrote as code. The maps themselves are **not** generated images: the program paints them with its own algorithms from the terrain, climate and rivers (no image model, nothing downloaded). The **logo** is the developer's own design, drawn by hand, redrawn from that sketch with an AI image generator (Google Gemini) and traced into a vector file; the small **app icon** is from the developer's own sketch, drawn as code. The store screenshots are of the program itself. |
 | Sound | No | There is no sound. |
 
 If the markers had been drawn by a person, Graphics could be No. As things are, ticking it and explaining on the page is the honest route.
@@ -103,7 +103,8 @@ Everything also works by hand, without any AI.
 
 ### How it was made
 Dragon Drop's code and wording were written with an AI coding assistant, directed, tested and reviewed by its developer. The maps are painted
-by the program's own algorithms, not by an image generator.
+by the program's own algorithms, not by an image generator. The logo is the developer's own design, drawn by hand and finished with the help of an
+AI image generator.
 
 ### What you need
 - Windows 10 or 11, 64-bit. Tried on Windows 11. A 2048 x 2048 world map takes about 12 s to open on a 4-core PC, and Dragon Drop uses about
