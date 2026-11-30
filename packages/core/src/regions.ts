@@ -55,12 +55,15 @@ export function regionWeight(r: ClimateRegion, W: number, H: number, kmPerPx: nu
  * Blend each region's temperature and moisture (0..1) over the natural fields, in order, and
  * return the ground-snow layer (0..255).
  */
+/** Where a region's weights come from: worked out (`regionWeight`), or kept from an earlier derive (DeriveMemo in climate.ts). */
+export type RegionWeightOf = (r: ClimateRegion, W: number, H: number, kmPerPx: number) => RegionWeight | null;
+
 export function applyClimateRegions(
-  regions: ClimateRegion[] | undefined, temp: Float32Array, moist: Float32Array, W: number, H: number, kmPerPx: number,
+  regions: ClimateRegion[] | undefined, temp: Float32Array, moist: Float32Array, W: number, H: number, kmPerPx: number, weightOf: RegionWeightOf = regionWeight,
 ): Uint8Array {
   const snow = new Uint8Array(W * H);
   for (const r of regions ?? []) {
-    const wt = regionWeight(r, W, H, kmPerPx);
+    const wt = weightOf(r, W, H, kmPerPx);
     if (!wt) continue;
     const T = r.temperature, M = r.moisture, S = r.snow ? Math.min(1, Math.max(0, r.snow)) * 255 : 0;
     for (let y = 0; y < wt.h; y++) {
@@ -81,12 +84,12 @@ export function applyClimateRegions(
  * The bare-stone layer (0..255) from the regions that have a `rock` cover; undefined when none do. Like ground snow, it
  * follows the region's soft or hard edge and its strength.
  */
-export function regionRock(regions: ClimateRegion[] | undefined, W: number, H: number, kmPerPx: number): Uint8Array | undefined {
+export function regionRock(regions: ClimateRegion[] | undefined, W: number, H: number, kmPerPx: number, weightOf: RegionWeightOf = regionWeight): Uint8Array | undefined {
   let out: Uint8Array | undefined;
   for (const r of regions ?? []) {
     const R = r.rock ? Math.min(1, Math.max(0, r.rock)) * 255 : 0;
     if (!R) continue;
-    const wt = regionWeight(r, W, H, kmPerPx);
+    const wt = weightOf(r, W, H, kmPerPx);
     if (!wt) continue;
     out ??= new Uint8Array(W * H);
     for (let y = 0; y < wt.h; y++) {
@@ -102,12 +105,12 @@ export function regionRock(regions: ClimateRegion[] | undefined, W: number, H: n
 }
 
 /** The volcanic-ground layer (0..255) from the regions that have a `volcanic` cover; undefined when none do. */
-export function regionVolcanic(regions: ClimateRegion[] | undefined, W: number, H: number, kmPerPx: number): Uint8Array | undefined {
+export function regionVolcanic(regions: ClimateRegion[] | undefined, W: number, H: number, kmPerPx: number, weightOf: RegionWeightOf = regionWeight): Uint8Array | undefined {
   let out: Uint8Array | undefined;
   for (const r of regions ?? []) {
     const R = r.volcanic ? Math.min(1, Math.max(0, r.volcanic)) * 255 : 0;
     if (!R) continue;
-    const wt = regionWeight(r, W, H, kmPerPx);
+    const wt = weightOf(r, W, H, kmPerPx);
     if (!wt) continue;
     out ??= new Uint8Array(W * H);
     for (let y = 0; y < wt.h; y++) {

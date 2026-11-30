@@ -170,6 +170,27 @@ unique answer), so part of the map can be reworked exactly. That makes A and B b
 looks like a bug, and the pictures have stayed byte for byte the same through every speed-up so far. Measured with `pnpm bench:brush` (from letting
 go to the rivers' patch), the byte-for-byte test, and the person's hand test on a big map.
 
+**Chosen: A, then B if needed** (the person, 2026-11-29). **A is in** (2026-11-30): core `DeriveMemo` (climate.ts), kept by the compute thread's
+`JobRunner` and passed to `computeDerived`:
+
+- the distances to the sea and to land are kept while the land and sea are the same cell for cell (`distances`);
+- the rain shadow is worked out again only round what changed and downwind of it (`rainShadow`): the changed box (`diffBox` of the heights it was
+  given), widened by twice the spires' radius and carried downwind by the shadow's reach, worked out on a part of the map wide enough round it that
+  every cell kept is the whole map's (`shadowGeom`, `coarseElev`, `shadowLow`, `upsampleShadow` are the same code the whole map uses; `removeSpires`
+  doesn't keep the lines of a part, `keepLines`); more than a quarter of the map changed, or another size or wind, and it is worked out whole;
+- each climate region's weights (`regionWeight`, through `RegionWeightOf` on `applyClimateRegions`, `regionRock`, `regionVolcanic`) and the painted
+  ground's planes are kept while they are the same (neither depends on the heights).
+
+Exact: `deriveMemo.test.ts` makes strokes inland, at the coast and at the map's edge in all nine winds, at full and half resolution, and compares every
+layer and river with working the map out again. Measured (a small raise inland, a generated continent with one region, this PC):
+
+| Derive after one stroke | Before | With A |
+|---|---|---|
+| 2048 map | 2.1 s | 1.47 s (30% less) |
+| 1024 map | 0.65 s | 0.36 s (44% less) |
+
+What is left is where water pools and the flow (about 40%) and the rivers traced from it (about 10%): that is B.
+
 ## How we'll know it worked
 
 - `pnpm bench:brush` before and after each step; the numbers go into this page.

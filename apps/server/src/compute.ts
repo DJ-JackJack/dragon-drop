@@ -5,7 +5,7 @@
 import { Worker } from "node:worker_threads";
 import {
   type BaseClimate, type ClimateNoise, type ClimateRegion, type Derived, type RealmGrid, type MapDoc, type MapMeta, type NoiseCache, type RegionalPlan, type RiverInflow,
-  type Features, type SpriteData, type TileData, HeightField, boxResize, type ShrinkJob, type ShrunkPicture, shrinkPicture, pictureKindHint, buildClimateNoise, buildNoiseCache, computeDerived, regionalHeights, renderBattle, renderBattleRoofPictures, renderPainted, resolveRiverSources,
+  type Features, type SpriteData, type TileData, HeightField, boxResize, type ShrinkJob, type ShrunkPicture, shrinkPicture, pictureKindHint, buildClimateNoise, buildNoiseCache, computeDerived, DeriveMemo, regionalHeights, renderBattle, renderBattleRoofPictures, renderPainted, resolveRiverSources,
   type CarveOptions, type CarveResult, type RiverPath, carveValleys, type DrainLakeResult, drainLakeAt,
   type GenerateRequest, type GeneratedLevel, type GeneratedVillage, runGenerator, inkSymbols, renderInk,
   type GroundPlanes, type Rect, groundPaintPlanes, groundPlanesBox, derivedChanges, derivedPlaneCount,
@@ -148,6 +148,8 @@ function copyLayers(d: Derived): Derived {
 export class JobRunner {
   /** The last climate worked out, to compare the next with (stage 3 of docs/BRUSH-SPEED.md). */
   private lastDerived: { tag: string; d: Derived } | null = null;
+  /** What the last derive can lend the next (core DeriveMemo: the distances, the rain shadow round an edit, region weights, the painted ground). */
+  private memo = new DeriveMemo();
   private full: NoiseCache | null = null;
   private climate: ClimateNoise | null = null;
   /** The last picture read (decoding a big one takes a second or two: reading it again with other samples shouldn't). */
@@ -231,7 +233,7 @@ export class JobRunner {
       ...(job.op === "derive" && job.baseClimate && { baseClimate: job.baseClimate }),
     };
     if (job.op === "derive") {
-      const d = computeDerived(doc, this.climateNoise(job.W, job.H, job.meta.seed), job.seq, { inflows: job.inflows });
+      const d = computeDerived(doc, this.climateNoise(job.W, job.H, job.meta.seed), job.seq, { inflows: job.inflows }, this.memo);
       if (job.tag) {
         // compared with the last result when that is the one the editors hold (the same layers), then kept for the next (a copy: these go to the hub)
         const last = this.lastDerived;

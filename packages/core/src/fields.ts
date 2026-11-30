@@ -232,13 +232,14 @@ const lineCache = new Map<string, Int32Array[][]>();
  * the maximum of grey-scale openings with line segments in four orientations.
  * Used so a lone spire doesn't block the wind like a whole range.
  */
-export function removeSpires(src: Float32Array, W: number, H: number, r: number): Float32Array {
+export function removeSpires(src: Float32Array, W: number, H: number, r: number, keepLines = true): Float32Array {
   if (r < 1) return src;
   const key = `${W}x${H}`;
   let dirs = lineCache.get(key);
   if (!dirs) {
     dirs = [[1, 0], [0, 1], [1, 1], [1, -1]].map(([dx, dy]) => gridLines(W, H, dx, dy));
-    lineCache.set(key, dirs);
+    // (a map's size is kept; a part of one worked out again after a stroke (DeriveMemo) comes in every size, so its lines aren't)
+    if (keepLines) lineCache.set(key, dirs);
   }
   const out = new Float32Array(src.length);
   for (const lines of dirs) {

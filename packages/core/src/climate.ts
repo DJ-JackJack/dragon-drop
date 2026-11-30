@@ -5,11 +5,12 @@
  */
 import type { DerivedChange } from "./derivedDiff.ts";
 import type { MapDoc } from "./doc.ts";
+import type { Rect } from "./geom.ts";
 import { distanceTo, gaussianBlur, removeSpires, upwindMax, upwindMaxDir } from "./fields.ts";
 import { type RiverInflow, type RiverPath, computeHydrology } from "./hydrology.ts";
 import { type HydroSummary, summariseHydrology } from "./hydroSummary.ts";
 import { type ClimateNoise, styleScale } from "./noisecache.ts";
-import { applyClimateRegions, regionRock, regionVolcanic } from "./regions.ts";
+import { type RegionWeight, type RegionWeightOf, applyClimateRegions, regionRock, regionVolcanic, regionWeight } from "./regions.ts";
 import { groundPaintPlanes } from "./groundPaint.ts";
 import { upsampleBase } from "./regional.ts";
 import { smoothstep } from "./noise.ts";
@@ -127,38 +128,170 @@ export function latAt(c: ClimateParams, y: number, H: number) {
  * maps wider than 1536 px compute it at half resolution.
  */
 function rainShadow(elev: Float32Array, W: number, H: number, k: number, wind: ClimateParams["wind"]): Float32Array {
-  const N = W * H;
-  if (wind === "none") return new Float32Array(N);
-  const f = W > 1536 ? 2 : 1;
-  const w = Math.ceil(W / f), h = Math.ceil(H / f);
-  let e = elev;
-  if (f > 1) {
-    e = new Float32Array(w * h);
-    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-      let sum = 0, n = 0;
-      for (let dy = 0; dy < f; dy++) for (let dx = 0; dx < f; dx++) {
-        const xx = x * f + dx, yy = y * f + dy;
-        if (xx < W && yy < H) { sum += elev[yy * W + xx]; n++; }
-      }
-      e[y * w + x] = sum / n;
+  const g = shadowGeom(W, H, k, wind);
+  if (!g) return new Float32Array(W * H);
+  const low = shadowLow(coarseElev(elev, W, H, g.f, { x: 0, y: 0, w: g.w, h: g.h }), g.w, g.h, g, true);
+  if (g.f === 1) return low;
+  const out = new Float32Array(W * H);
+  upsampleShadow(low, g, W, H, out, { x: 0, y: 0, w: W, h: H });
+  return out;
+}
+
+/** How the rain shadow is worked out for a map: at half resolution on maps wider than 1536 px (f), the spires' radius and the shadow's reach in those cells, and the wind. */
+interface ShadowGeom { f: number; w: number; h: number; spires: number; reach: number; dx: number; dy: number; along: number }
+function shadowGeom(W: number, H: number, k: number, wind: ClimateParams["wind"]): ShadowGeom | null {
+  if (wind === "none") return null;
+  const f = W > 1536 ? 2 : 1, kk = k / f, reach = Math.round(90 * kk), [dx, dy] = WIND_TRAVEL[wind];
+  // (how many cells along each axis the upwind window reaches: upwindMax's size, upwindMaxDir's steps)
+  const along = dy === 0 ? reach : Math.max(1, Math.round(dx !== 0 ? reach / Math.SQRT2 : reach));
+  return { f, w: Math.ceil(W / f), h: Math.ceil(H / f), spires: Math.max(1, Math.round(8 * kk)), reach, dx, dy, along };
+}
+
+/** The heights the shadow works from, averaged over f x f pixels: the cells of `box` (in shadow cells). */
+function coarseElev(elev: Float32Array, W: number, H: number, f: number, box: Rect): Float32Array {
+  if (f === 1 && box.x === 0 && box.y === 0 && box.w === W && box.h === H) return elev;
+  const e = new Float32Array(box.w * box.h);
+  for (let y = 0; y < box.h; y++) for (let x = 0; x < box.w; x++) {
+    let sum = 0, n = 0;
+    for (let dy = 0; dy < f; dy++) for (let dx = 0; dx < f; dx++) {
+      const xx = (box.x + x) * f + dx, yy = (box.y + y) * f + dy;
+      if (xx < W && yy < H) { sum += elev[yy * W + xx]; n++; }
     }
+    e[y * box.w + x] = sum / n;
   }
-  const kk = k / f;
-  const barrier = removeSpires(e, w, h, Math.max(1, Math.round(8 * kk)));
-  const reach = Math.round(90 * kk), [dx, dy] = WIND_TRAVEL[wind];
-  const up = dy === 0 ? upwindMax(barrier, w, h, reach, dx === 1 ? 1 : -1) : upwindMaxDir(barrier, w, h, reach, dx, dy);
+  return e;
+}
+
+/** The shadow in its own cells: how far each sits below the highest barrier upwind (spires removed first). */
+function shadowLow(e: Float32Array, w: number, h: number, g: ShadowGeom, keepLines: boolean): Float32Array {
+  const barrier = removeSpires(e, w, h, g.spires, keepLines);
+  const up = g.dy === 0 ? upwindMax(barrier, w, h, g.reach, g.dx === 1 ? 1 : -1) : upwindMaxDir(barrier, w, h, g.reach, g.dx, g.dy);
   const low = new Float32Array(w * h);
   for (let i = 0; i < low.length; i++) low[i] = Math.max(0, up[i] - barrier[i]);
-  if (f === 1) return low;
-  const out = new Float32Array(N);
-  for (let y = 0; y < H; y++) {
+  return low;
+}
+
+/** The half-resolution shadow drawn back up to every pixel of `box` (bilinear). */
+function upsampleShadow(low: Float32Array, g: ShadowGeom, W: number, H: number, out: Float32Array, box: Rect) {
+  const { f, w, h } = g;
+  for (let y = box.y; y < box.y + box.h; y++) {
     const gy = Math.min(h - 1, Math.max(0, (y + 0.5) / f - 0.5)), y0 = Math.floor(gy), y1 = Math.min(h - 1, y0 + 1), fy = gy - y0;
-    for (let x = 0; x < W; x++) {
+    for (let x = box.x; x < box.x + box.w; x++) {
       const gx = Math.min(w - 1, Math.max(0, (x + 0.5) / f - 0.5)), x0 = Math.floor(gx), x1 = Math.min(w - 1, x0 + 1), fx = gx - x0;
       out[y * W + x] = (low[y0 * w + x0] * (1 - fx) + low[y0 * w + x1] * fx) * (1 - fy) + (low[y1 * w + x0] * (1 - fx) + low[y1 * w + x1] * fx) * fy;
     }
   }
-  return out;
+}
+
+/** The box where two same-sized arrays differ, or null. */
+function diffBox(a: Float32Array, b: Float32Array, W: number, H: number): Rect | null {
+  let x0 = W, y0 = H, x1 = -1, y1 = -1;
+  for (let y = 0; y < H; y++) {
+    const row = y * W;
+    let first = -1, last = -1;
+    for (let x = 0; x < W; x++) if (a[row + x] !== b[row + x]) { if (first < 0) first = x; last = x; }
+    if (first >= 0) { if (y < y0) y0 = y; y1 = y; if (first < x0) x0 = first; if (last > x1) x1 = last; }
+  }
+  return x1 < 0 ? null : { x: x0, y: y0, w: x1 - x0 + 1, h: y1 - y0 + 1 };
+}
+
+/**
+ * What one derive keeps for the next, so a small edit doesn't work out the whole map's climate again (river plan A, docs/BRUSH-SPEED.md). Every piece is
+ * exact: the result is the same, number for number, as working it all out again (a test checks after random strokes, in every wind):
+ * - the distances to the sea and to land are kept while the coast is where it was (the land and sea are compared cell by cell);
+ * - the rain shadow is worked out again only round what changed and downwind of it, as far as the shadow reaches, on a part of the map with margins wide
+ *   enough that every cell kept is what the whole map would give;
+ * - each climate region's weights and the painted ground's planes are kept while the region, or the painting, is the same (neither depends on the heights).
+ * The compute thread keeps one (JobRunner); anything it can't match is simply worked out again.
+ */
+export class DeriveMemo {
+  private dist: { W: number; H: number; isSea: Uint8Array; seaDist: Float32Array; landDist: Float32Array } | null = null;
+  private shadowKept: { key: string; elev: Float32Array; low: Float32Array; out: Float32Array } | null = null;
+  private weights = new Map<string, RegionWeight | null>();
+  private groundKept: { key: string; code: Uint8Array; weight: Uint8Array } | null = null;
+  /** What the last derive reused (for tests and the brush bench). */
+  last: { distances: "kept" | "worked out"; shadow: "none" | "kept" | "box" | "whole"; shadowBox?: Rect } = { distances: "worked out", shadow: "whole" };
+
+  distances(isSea: Uint8Array, isLand: Uint8Array, W: number, H: number): { seaDist: Float32Array; landDist: Float32Array } {
+    const d = this.dist;
+    if (d && d.W === W && d.H === H) {
+      let same = true;
+      for (let i = 0; i < isSea.length; i++) if (isSea[i] !== d.isSea[i]) { same = false; break; }
+      if (same) { this.last.distances = "kept"; return { seaDist: d.seaDist, landDist: d.landDist }; }
+    }
+    const seaDist = distanceTo(isLand, W, H), landDist = distanceTo(isSea, W, H);
+    this.dist = { W, H, isSea: Uint8Array.from(isSea), seaDist, landDist };
+    this.last.distances = "worked out";
+    return { seaDist, landDist };
+  }
+
+  rainShadow(elev: Float32Array, W: number, H: number, k: number, wind: ClimateParams["wind"]): Float32Array {
+    const g = shadowGeom(W, H, k, wind);
+    if (!g) { this.shadowKept = null; this.last.shadow = "none"; this.last.shadowBox = undefined; return new Float32Array(W * H); }
+    const key = `${W}x${H}:${k}:${wind}`, kept = this.shadowKept;
+    const whole = () => {
+      const low = shadowLow(coarseElev(elev, W, H, g.f, { x: 0, y: 0, w: g.w, h: g.h }), g.w, g.h, g, true);
+      let out = low;
+      if (g.f > 1) { out = new Float32Array(W * H); upsampleShadow(low, g, W, H, out, { x: 0, y: 0, w: W, h: H }); }
+      this.shadowKept = { key, elev: Float32Array.from(elev), low, out };
+      this.last.shadow = "whole";
+      this.last.shadowBox = undefined;
+      return out;
+    };
+    if (!kept || kept.key !== key) return whole();
+    const B = diffBox(kept.elev, elev, W, H);
+    if (!B) { this.last.shadow = "kept"; this.last.shadowBox = undefined; return kept.out; }
+    if (B.w * B.h > W * H * 0.25) return whole();
+    // in shadow cells: what changed, widened by what the spires' removal reaches (2r) and carried downwind as far as the shadow reaches
+    const { f, w, h, spires, dx, dy, along } = g, m = 2 * spires + 1;
+    const bx0 = Math.floor(B.x / f), by0 = Math.floor(B.y / f), bx1 = Math.floor((B.x + B.w - 1) / f), by1 = Math.floor((B.y + B.h - 1) / f);
+    const clip = (x0: number, y0: number, x1: number, y1: number): Rect => {
+      const a = Math.max(0, x0), b = Math.max(0, y0), c = Math.min(w - 1, x1), d = Math.min(h - 1, y1);
+      return { x: a, y: b, w: c - a + 1, h: d - b + 1 };
+    };
+    // the cells whose shadow may change (one more round them for the bilinear drawing up), and the part of the map that gives them exactly
+    const O = clip(bx0 - m - (dx < 0 ? along : 0) - 1, by0 - m - (dy < 0 ? along : 0) - 1, bx1 + m + (dx > 0 ? along : 0) + 1, by1 + m + (dy > 0 ? along : 0) + 1);
+    const I = clip(O.x - (dx > 0 ? along : 0) - m, O.y - (dy > 0 ? along : 0) - m, O.x + O.w - 1 + (dx < 0 ? along : 0) + m, O.y + O.h - 1 + (dy < 0 ? along : 0) + m);
+    const part = shadowLow(coarseElev(elev, W, H, f, I), I.w, I.h, g, false);
+    const low = Float32Array.from(kept.low);
+    for (let y = O.y; y < O.y + O.h; y++) for (let x = O.x; x < O.x + O.w; x++) low[y * w + x] = part[(y - I.y) * I.w + (x - I.x)];
+    let out = low;
+    if (f > 1) {
+      out = Float32Array.from(kept.out);
+      const fx0 = Math.max(0, (O.x - 1) * f), fy0 = Math.max(0, (O.y - 1) * f), fx1 = Math.min(W, (O.x + O.w + 1) * f), fy1 = Math.min(H, (O.y + O.h + 1) * f);
+      upsampleShadow(low, g, W, H, out, { x: fx0, y: fy0, w: fx1 - fx0, h: fy1 - fy0 });
+    }
+    const keptElev = kept.elev;
+    for (let y = B.y; y < B.y + B.h; y++) keptElev.set(elev.subarray(y * W + B.x, y * W + B.x + B.w), y * W + B.x);
+    this.shadowKept = { key, elev: keptElev, low, out };
+    this.last.shadow = "box";
+    this.last.shadowBox = { x: O.x * f, y: O.y * f, w: O.w * f, h: O.h * f };
+    return out;
+  }
+
+  /** A region's weights, kept while the region, the map's size and its scale are the same. */
+  regionWeight: RegionWeightOf = (r, W, H, kmPerPx) => {
+    const key = `${W}x${H}:${kmPerPx}:${JSON.stringify(r)}`;
+    if (this.weights.has(key)) return this.weights.get(key)!;
+    if (this.weights.size > 64) this.weights.clear();
+    const wt = regionWeight(r, W, H, kmPerPx);
+    this.weights.set(key, wt);
+    return wt;
+  };
+
+  /** The painted ground's planes (copies: the derive's result goes to the editors), kept while the painting and the map's size are the same. */
+  groundPlanes(doc: Pick<MapDoc, "meta" | "features">): { code: Uint8Array; weight: Uint8Array } | null {
+    const raw = doc.features?.groundCells;
+    if (!raw) { this.groundKept = null; return null; }
+    const key = `${doc.meta.width}x${doc.meta.height}:${JSON.stringify(raw)}`;
+    let kept = this.groundKept;
+    if (!kept || kept.key !== key) {
+      const gp = groundPaintPlanes(doc);
+      if (!gp) { this.groundKept = null; return null; }
+      kept = this.groundKept = { key, code: gp.code, weight: gp.weight };
+    }
+    return { code: Uint8Array.from(kept.code), weight: Uint8Array.from(kept.weight) };
+  }
 }
 
 function q(a: Float32Array, scale: number): Uint8Array {
@@ -167,7 +300,7 @@ function q(a: Float32Array, scale: number): Uint8Array {
   return out;
 }
 
-export function computeDerived(doc: MapDoc, noise: ClimateNoise, seq: number, extras: DeriveExtras = {}): Derived {
+export function computeDerived(doc: MapDoc, noise: ClimateNoise, seq: number, extras: DeriveExtras = {}, memo?: DeriveMemo): Derived {
   const { w: W, h: H, data } = doc.height;
   const sea = doc.meta.seaLevel;
   const c = climateOf(doc);
@@ -179,8 +312,10 @@ export function computeDerived(doc: MapDoc, noise: ClimateNoise, seq: number, ex
     const e = data[i] - sea;
     if (e > 0) { isLand[i] = 1; elev[i] = e / STYLE_E; } else isSea[i] = 1;
   }
-  const seaDist = distanceTo(isLand, W, H); // for sea cells
-  const landDist = distanceTo(isSea, W, H); // for land cells
+  // (the distances to land, for sea cells, and to the sea, for land cells; kept from the last derive while the coast is where it was)
+  const { seaDist, landDist } = memo ? memo.distances(isSea, isLand, W, H) : { seaDist: distanceTo(isLand, W, H), landDist: distanceTo(isSea, W, H) };
+  const weightOf = memo?.regionWeight ?? regionWeight;
+  const groundPlanes = () => (memo ? memo.groundPlanes(doc) : groundPaintPlanes(doc));
 
   if (doc.baseClimate) {
     // regional map: the parent's climate, refined by this map's finer elevation
@@ -192,10 +327,10 @@ export function computeDerived(doc: MapDoc, noise: ClimateNoise, seq: number, ex
       tB[i] = Math.min(1, Math.max(0, tB[i] / 255 - (eLocal[i] - eB[i]) * 0.45));
       mB[i] = Math.min(1, Math.max(0, mB[i] / 255 + (noise.climateDetail[i] / 127) * 0.05));
     }
-    const snow = applyClimateRegions(doc.features?.regions, tB, mB, W, H, doc.meta.kmPerPx);
-    const rock = regionRock(doc.features?.regions, W, H, doc.meta.kmPerPx);
-    const volcanic = regionVolcanic(doc.features?.regions, W, H, doc.meta.kmPerPx);
-    const gp = groundPaintPlanes(doc);
+    const snow = applyClimateRegions(doc.features?.regions, tB, mB, W, H, doc.meta.kmPerPx, weightOf);
+    const rock = regionRock(doc.features?.regions, W, H, doc.meta.kmPerPx, weightOf);
+    const volcanic = regionVolcanic(doc.features?.regions, W, H, doc.meta.kmPerPx, weightOf);
+    const gp = groundPlanes();
     for (let i = 0; i < N; i++) snow[i] = Math.max(snow[i], Math.round(sB[i]));
     // lakes only where the parent has them (with a little slack for the finer shoreline)
     const lb = upsampleBase(b.lakes, b.w, b.h, W, H);
@@ -225,7 +360,7 @@ export function computeDerived(doc: MapDoc, noise: ClimateNoise, seq: number, ex
 
   // moisture: noise + coasts + rain shadow downwind of ranges + latitude trend
   const moist = new Float32Array(N);
-  const shadow = rainShadow(elev, W, H, k, c.wind);
+  const shadow = memo ? memo.rainShadow(elev, W, H, k, c.wind) : rainShadow(elev, W, H, k, c.wind);
   let latMean = 0;
   for (let y = 0; y < H; y++) latMean += latAt(c, y, H) / H;
   for (let y = 0; y < H; y++) {
@@ -246,10 +381,10 @@ export function computeDerived(doc: MapDoc, noise: ClimateNoise, seq: number, ex
   }
 
   // climate regions replace the gradient inside their borders
-  const snow = applyClimateRegions(doc.features?.regions, tB, mB, W, H, doc.meta.kmPerPx);
-  const rock = regionRock(doc.features?.regions, W, H, doc.meta.kmPerPx);
-  const volcanic = regionVolcanic(doc.features?.regions, W, H, doc.meta.kmPerPx);
-  const gp = groundPaintPlanes(doc);
+  const snow = applyClimateRegions(doc.features?.regions, tB, mB, W, H, doc.meta.kmPerPx, weightOf);
+  const rock = regionRock(doc.features?.regions, W, H, doc.meta.kmPerPx, weightOf);
+  const volcanic = regionVolcanic(doc.features?.regions, W, H, doc.meta.kmPerPx, weightOf);
+  const gp = groundPlanes();
 
   const hy = computeHydrology(data, W, H, sea, { riverDensity: c.riverDensity, seed: doc.meta.seed, runoff: runoffField(data, sea, tB, mB), inflows: extras.inflows, lowland: c.lowlandRivers, followRain: c.riversFollowRain, noRainRivers: c.noRainRivers });
   return {
