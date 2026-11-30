@@ -33,11 +33,15 @@ The asset packs everywhere (floors, walls, doors, windows, paths, roofs, light s
 - [ ] The person: update the installed Dragon Drop and check it reads 0.1.13; then try round 3's two lines there (the Object tool's **Layers…**, and **Esc** / **Close it** for the player screen).
 - [ ] **The playtest form** (`docs/playtest/Dragon Drop 0.1.13 Playtest.pdf`, made by `docs/playtest/make_playtest_form.py`: 15 features, each with exact keys and buttons, easy to find / did it work / useful, and comments) to the two playtesters, with the install steps for a new one (`docs/playtest/INSTALL.md`); read their answers back when they return it.
 
-## Next release (0.1.17)
+## Next release (0.1.18)
+
+## Release 0.1.17 (released 2026-11-30)
+
+Everything since 0.1.16, released on the person's "Yes. Release it."
 
 - [x] **A new logo and app icon** *(2026-11-30: the person's design from their sketches: the full logo (a dragon's eye as the D, the tail, claws, calligraphic words) redrawn with Gemini and traced into a vector file; the app icon drawn as code from their sketch for small sizes (a calligraphic D whose back is the gold eye, a gold drop about to fall from its underside, on a navy tile); in the window, taskbar, installer, browser tab and top bar. Sources and scripts in `tools/brand`; the store page's AI disclosure says how it was made)*
-- [ ] **The release of 0.1.17** (the person, 2026-11-30: "then I think thats enough for a new release"): release notes, `selling-prep` fast-forwarded onto `main` and pushed, a green build, the tag `v0.1.17`, the notes on the Release with the installer's SHA-256 hash.
-Stage 3 of the speed plan below (`docs/BRUSH-SPEED.md`), the other two 0.1.13 playtest reports, and what is still open under 0.1.14.
+- [x] **The release of 0.1.17** *(2026-11-30: release notes (a new look, everything works without an AI, lines, settlements, the player screen for world maps and settlements, the handy tools, faster sculpting), `selling-prep` fast-forwarded onto `main` and pushed, the tag `v0.1.17`, a green build (all four jobs, the older Windows too), the notes on the Release with the installer's SHA-256 hash `105fd967…5810c68`)*
+- [ ] The person: update to 0.1.17 and try it by hand: the new icon in the taskbar and the installer; a line drawn freehand and made into a range, a coast and a valley; the no-AI buttons (sea level, an area's Land and Weather it, Drain it, Line it with houses, Follow the land, Copy from, the realm's Fill, the reefs); the Notes tab; a sculpt stroke on a big map (do the rivers catch up sooner?).
 
 ## Release 0.1.16 (2026-11-26)
 
