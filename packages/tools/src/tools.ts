@@ -14,6 +14,7 @@ import {
   type LakeShape, type NamedWater, type RiverNet, type LinkedMap, COPYABLE, copyFeaturesFrom, copyHeightsFrom, heightsFromState, mapTransform,
   MAX_SMOOTH_REACH_PX, TRAVEL_MODES, type TravelModeId, battleRoute, battleSpec, cityRoute, describeRoute, surveyRoute, travelEstimates,
   cleanNameSize, type Units, DEFAULT_UNITS, unitsFor, fmtTable, fmtLenBoth, tidy,
+  LINE_SHAPE_KINDS, LINE_SHAPE_MAX_PX, MAX_LINE_POINTS, lineSideDirection, resolveLineShape,
 } from "@mapmaker/core";
 import { ASSET_TOOLS, ASSET_BATTLE_TOOL_NAMES } from "./assetTools.ts";
 import { BATTLE_TOOLS, battleSummary } from "./battleTools.ts";
@@ -778,6 +779,55 @@ export const TOOLS = [
   }),
 
   define({
+    name: "shape_along_line",
+    description:
+      "Follow a line: a mountain range, hills, a ridge, a valley, a gorge, a cliff or a coast shaped along a line of map-pixel points (the line the DM selected when points are left out), " +
+      "blended into the ground there: its height measured from the ground round it (a range joins old mountains instead of doubling them; a valley or gorge cuts below its banks with a floor " +
+      "that always falls, so water runs along it, never below the sea), wandering a little off the line, varying along it, tapering at its ends, fading into the ground at its edges, and " +
+      "weathered (range, ridge, hills). A cliff lifts one side above the other; a coast makes land on one side and sea on the other: sea on the land side is filled as far as the land there, " +
+      "land on the sea side cut away as far as the sea, with bays and headlands. side: left or right going along the line from its first point, auto (the side already higher, or with more " +
+      "land) or other (the side auto wouldn't choose). Sizes come from the kind and the map's scale: size small or large halves or doubles them, or give width_px and height_m. For stretches " +
+      "that differ (\"cliffs in the north, a sandy bay in the south\") call it once per stretch with that part of the line. One undo step; held to a locked area. The DM has the same as the " +
+      "selection bar's Make it buttons.",
+    schema: z.object({
+      kind: z.enum(LINE_SHAPE_KINDS),
+      points: z.array(XY).min(2).max(MAX_LINE_POINTS).optional().describe("The line, map px, in order; leave out to follow the DM's selected line"),
+      size: z.enum(["small", "medium", "large"]).optional().describe("Times the usual size for this map's scale: small half, large twice (default medium)"),
+      width_px: z.number().positive().max(LINE_SHAPE_MAX_PX).optional().describe(
+        "Map px: a range's or ridge's half-width at its core (foothills reach about three times as far), the spread of hills, a valley's or gorge's half-width, how far a cliff's high ground reaches back, how far a coast reaches inland"),
+      height_m: z.number().min(1).max(9000).optional().describe("Metres: how high it rises above the ground round it, how deep a valley or gorge cuts below its banks, a cliff's height, a coast's new land inland"),
+      side: z.enum(["auto", "other", "left", "right"]).optional().describe("A cliff's high side, a coast's land side (default auto)"),
+      wander: z.number().min(0).max(1).optional().describe("How far it strays from the line (default 0.4)"),
+      roughness: z.number().min(0).max(1).optional().describe("How rough (default by kind)"),
+      seed: seedSchema,
+    }),
+    async run(ctx, i) {
+      let points: [number, number][];
+      if (i.points) points = pts(i.points);
+      else {
+        const sel = ctx.selection?.().selection ?? null;
+        if (sel?.kind !== "line") return fail("Give the line's points, or ask the DM to draw the line first (the Select area tool's Line: click points, or drag it freehand).");
+        points = sel.points.map((q) => [q[0], q[1]] as [number, number]);
+      }
+      const doc = ctx.session().doc;
+      const params = {
+        kind: i.kind, points, widthPx: i.width_px, heightM: i.height_m, side: i.side ?? ("auto" as const),
+        scale: i.size === "small" ? 0.5 : i.size === "large" ? 2 : 1, wander: i.wander, roughness: i.roughness, seed: i.seed ?? randSeed(),
+      };
+      const r = resolveLineShape(doc, params);
+      if ("error" in r) return fail(r.error);
+      // (the command keeps what the defaults and the side came to, so redoing it makes the same thing)
+      const res = ctx.execute({ op: "shape_along_line", params: { ...params, widthPx: r.widthPx, heightM: r.heightM, side: r.side ?? params.side } });
+      const km = doc.meta.kmPerPx, r1 = (n: number) => Math.round(n * 10) / 10;
+      return json({
+        change: res.seq, done: res.label, kind: i.kind, length_km: r1(r.lengthPx * km), width_px: r1(r.widthPx), width_km: r1(r.widthPx * km), height_m: Math.round(r.heightM),
+        ...(r.side && { side: r.side, facing: `${i.kind === "coast" ? "the land" : "the high ground"} to the ${lineSideDirection(r.points, r.side)}` }),
+        next: i.kind === "valley" || i.kind === "gorge" ? "Look with render_preview; the rivers follow the new floor once they are worked out again (check_hydrology to see)." : "Look with render_preview.",
+      });
+    },
+  }),
+
+  define({
     name: "sculpt",
     description:
       "Brush-style edit inside a shape with a soft edge. raise/lower by amount_m; smooth by strength; flatten toward target_m " +
@@ -1488,7 +1538,7 @@ export const TOOLS = [
     name: "get_selection",
     description:
       "What the DM has selected in the editor right now (a point, an area, a line drawn point by point, or one place, label, line, climate region or river source), with the facts about it: its shape and bounds in map px and in km and miles, elevation, climate, rivers, lakes and the features inside it, whether your edits are locked to it, and what part of the map the DM is looking at. " +
-      "A line means \"along here\": what lies along it is reported (heights, sea, lakes, rivers met, the ground, places near, roads crossed), and the DM usually wants something built on it (a mountain range: add_mountain_range with its points, heights_m and widths_px; a river: draw_river; a road: add_line). " +
+      "A line means \"along here\" (clicked point by point or drawn freehand): what lies along it is reported (heights, sea, lakes, rivers met, the ground, places near, roads crossed), and the DM usually wants something built on it (a mountain range, hills, a ridge, a valley, a gorge, a cliff or a coast: shape_along_line, which follows the selected line when given no points; a river: draw_river; a road: add_line). " +
       "On a settlement (metres) a line reports heights, water, streets and walls crossed and buildings in the way (a street: add_streets; a wall: add_city_walls; a river: add_city_river; a ridge or valley: shape_land). " +
       "Call this first whenever the DM says \"this\", \"here\", \"this area\", \"along this line\", \"the selected ...\" or gives an instruction without saying where.",
     schema: z.object({}),
@@ -1875,7 +1925,7 @@ export function findTool(name: string): AnyTool | undefined {
 
 /** Tools that only make sense on a world map (terrain, climate, places, roads...). */
 const WORLD_ONLY = new Set([
-  "render_preview", "query_points", "create_regional_map", "generate_terrain", "import_sketch", "add_landmass", "add_mountain_range", "sculpt", "set_sea_level",
+  "render_preview", "query_points", "create_regional_map", "generate_terrain", "import_sketch", "add_landmass", "add_mountain_range", "shape_along_line", "sculpt", "set_sea_level",
   "erode", "set_style", "set_climate", "create_battlemap_here", "compare_to_reference", "add_place", "update_place", "remove_place", "list_places", "add_label", "update_label", "remove_label",
   "list_labels", "add_climate_region", "update_climate_region", "remove_climate_region", "list_climate_regions", "set_map_furniture", "set_grid", "hex_key", "route_road",
   "add_line", "update_line", "remove_line", "list_lines", "export_gazetteer", "find_straits", "add_strait_reefs", "add_coast_reefs",

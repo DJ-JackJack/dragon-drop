@@ -25,6 +25,7 @@ import type { RiverSize } from "@mapmaker/core";
 import { type AreaShape, type Brush, type Tool, MapView, worldViewBox } from "./MapView.tsx";
 import { PlayerScreenBox } from "./revealUi.tsx";
 import { cityLineActions, worldLineActions } from "./lineUi.ts";
+import { LineMakeOptions } from "./LineMakeOptions.tsx";
 import { recallTool, rememberTool } from "./viewMemory.ts";
 import { FindAnything } from "./FindAnything.tsx";
 import { CheckMapBox } from "./CheckMap.tsx";
@@ -383,7 +384,8 @@ export function App() {
           <SelectionBar
             selection={s.selection} lock={s.selectionLock} lockPref={s.lockPref} features={s.features} kmPerPx={s.meta?.kmPerPx ?? 1}
             canAsk={!!desktop} onClear={clearSelection} onLockPref={(on) => store.setLockPref(on)} onAsk={onAsk}
-            actions={s.selection?.kind === "line" && s.meta ? worldLineActions(s.meta, s.selection.points) : undefined}
+            actions={s.selection?.kind === "line" && s.meta ? worldLineActions(s.selection.points) : undefined}
+            makeOptions={s.selection?.kind === "line" && s.meta ? <LineMakeOptions /> : undefined}
           />
         </MapView>
         )}

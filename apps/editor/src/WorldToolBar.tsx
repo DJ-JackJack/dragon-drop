@@ -19,7 +19,7 @@ export const AREA_SHAPES: { id: AreaShape; label: string; tip: string }[] = [
   { id: "circle", label: "Circle", tip: "Drag from the centre outwards" },
   { id: "free", label: "Freehand", tip: "Draw round the area; it closes itself when you let go" },
   { id: "poly", label: "Polygon", tip: "Click the corners; double-click, click the first corner or press Enter to close it. Backspace drops a corner, Esc cancels" },
-  { id: "line", label: "Line", tip: "Click points along a line (where a mountain range, a river or a road should go); double-click or press Enter to finish, then make it or ask the AI. Backspace drops a point, Esc cancels" },
+  { id: "line", label: "Line", tip: "Click points along a line, or drag to draw it freehand (where a mountain range, a coast, a valley, a river or a road should go); a double-click, Enter or letting go of a drag finishes. Then make it or ask the AI. Backspace drops a point, Esc cancels" },
 ];
 
 /** What to do next with the active tool. */

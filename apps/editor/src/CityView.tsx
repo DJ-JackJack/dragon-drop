@@ -3,7 +3,7 @@
  * and the tools to build them. Everything is in metres from the map's top-left corner. The ground is the map's own grid of material cells in the climate's colours, shaded by the
  * land, drawn as a small picture that is scaled up smoothly; the contour lines go over it. Every change is one undoable edit sent to the server when the mouse is let go.
  */
-import { playerView } from "@mapmaker/core";
+import { playerView, thinLine } from "@mapmaker/core";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import {
   ARROW_DIRECTION, BRIDGE_COLOURS, CITY_LABEL_KINDS, KEY_ZOOM_STEP, MATERIALS, cityBattleBoxAt, cityBattleSquares, type CityClip, cityClipBounds, copyCity, pasteCity, STREET_EDGE, STREET_SURFACE, WALL_COLOURS, WALL_KINDS, type BridgeSpan, type CityClimate, type Features, type MapBuilding, type MapCityWall, type MapLandform, type MapMeta, type MapStreet, type MapTrees,
@@ -50,12 +50,14 @@ interface Props { meta: MapMeta | null; features: Features; ui: CityUi; onUi: (p
 export interface CityPaintTarget { ctx: CanvasRenderingContext2D; v: View; W: number; H: number; names: boolean; contours: boolean; /** Leave out GM-only names (secrets.ts). */ players?: boolean; /** The names' size setting (1 when absent). */ labelScale?: number }
 
 type Drag = {
-  mode: "pan" | "trace" | "move" | "marquee" | "rect" | "brush" | "sculpt" | "hill" | "slope" | "reader" | "battlebox" | "reveal";
+  mode: "pan" | "trace" | "move" | "marquee" | "rect" | "brush" | "sculpt" | "hill" | "slope" | "reader" | "battlebox" | "reveal" | "line";
   sx: number; sy: number; ox: number; oy: number;
   /** Where it started, in metres. */
   ax: number; ay: number;
   lastX: number; lastY: number;
   add?: boolean; base?: string[];
+  /** line (the Line tool): the line dragged freehand so far, the farthest the pointer went (screen px), the points clicked before this press, and whether it was a double-click */
+  pts?: Pt[]; far?: number; before?: Pt[] | null; dbl?: boolean;
 };
 
 /** The Land tool's brush as its settings make it. */
@@ -1505,9 +1507,8 @@ export function CityView({ meta, features, ui, onUi, labelScale = 1, children }:
       return;
     }
     if (o.tool === "cityline") {
-      const pts = lineDraft.current ?? [];
-      if (dbl && pts.length >= 2) finishLine(); else if (!dbl) lineDraft.current = [...pts, [q.x, q.y]];
-      requestDraw();
+      // a click adds a point (a double-click finishes); a drag draws the line freehand, carrying on from the points clicked, and letting go finishes it
+      drag.current = { mode: "line", ...base, pts: [[q.x, q.y]], far: 0, before: lineDraft.current, dbl };
       return;
     }
     if (o.tool === "citywater") {
@@ -1568,6 +1569,11 @@ export function CityView({ meta, features, ui, onUi, labelScale = 1, children }:
     if (d?.mode === "pan") viewRef.current = { ...viewRef.current, ox: d.ox + p.x - d.sx, oy: d.oy + p.y - d.sy };
     else if (d?.mode === "move" && moving.current) { if (Math.hypot(p.x - d.sx, p.y - d.sy) > 4 || moving.current.dx || moving.current.dy) moving.current = { ...moving.current, dx: q.x - d.ax, dy: q.y - d.ay }; }
     else if (d?.mode === "sculpt") { liveLand.current?.edit.to(q.x, q.y, landBrushOf(uiRef.current)); applyLiveLand(); }
+    else if (d?.mode === "line" && d.pts) {
+      d.far = Math.max(d.far ?? 0, Math.hypot(p.x - d.sx, p.y - d.sy));
+      const [lx, ly] = d.pts[d.pts.length - 1];
+      if (d.far >= 6 && Math.hypot(q.x - lx, q.y - ly) * viewRef.current.scale > 3) { d.pts.push([q.x, q.y]); lineDraft.current = [...(d.before ?? []), ...d.pts]; }
+    }
     else if (d?.mode === "brush") {
       if (Math.hypot(q.x - d.lastX, q.y - d.lastY) >= Math.max(0.5, uiRef.current.brush / 3)) { paintStroke([[d.lastX, d.lastY], [q.x, q.y]]); d.lastX = q.x; d.lastY = q.y; }
     }
@@ -1582,6 +1588,18 @@ export function CityView({ meta, features, ui, onUi, labelScale = 1, children }:
     if (d?.mode === "reveal") { revealCtl.up(p ? toM(p.x, p.y) : null, 4 / viewRef.current.scale); return; }
     if (d?.mode === "brush") store.send({ t: "txn_end" });
     if (d?.mode === "sculpt") finishLandStroke();
+    if (d?.mode === "line") {
+      if ((d.far ?? 0) < 6 || !d.pts || d.pts.length < 2) {
+        const pts = d.before ?? [];
+        lineDraft.current = d.before ?? null;
+        if (d.dbl && pts.length >= 2) finishLine(); else if (!d.dbl) lineDraft.current = [...pts, [d.ax, d.ay]];
+      } else {
+        lineDraft.current = thinLine([...(d.before ?? []), ...d.pts], 0.75 / viewRef.current.scale);
+        finishLine();
+      }
+      requestDraw();
+      return;
+    }
     if (d?.mode === "move") {
       const mv = moving.current;
       moving.current = null;

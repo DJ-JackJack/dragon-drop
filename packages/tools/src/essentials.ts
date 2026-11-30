@@ -13,7 +13,7 @@ export const ESSENTIAL_TOOLS = new Set([
   "get_map_summary", "render_preview", "list_projects", "open_project", "create_map", "undo", "get_changes_since", "get_brief", "update_brief",
   "save_checkpoint", "restore_checkpoint", "get_selection",
   // world maps
-  "add_landmass", "add_mountain_range", "sculpt", "erode", "set_climate", "add_climate_region", "list_climate_regions",
+  "add_landmass", "add_mountain_range", "shape_along_line", "sculpt", "erode", "set_climate", "add_climate_region", "list_climate_regions",
   "add_place", "update_place", "remove_place", "list_places", "add_label", "add_river_source", "draw_river", "check_hydrology", "drain_lake",
   // battlemaps
   "create_battlemap", "render_battlemap", "list_battle", "add_room", "paint_floor", "add_door", "add_light", "export_battlemap",
@@ -72,7 +72,7 @@ Tools for one kind refuse on the others. get_map_summary says which kind is open
 - get_brief has what the DM established for this map. Read it before changing a setting. update_brief with mode append records what the DM confirms; never replace it unless they ask.
 
 # World maps
-- add_landmass makes land from a shape (relief 0.4 to 0.7 gives hills); add_mountain_range makes a range along a line of points; then erode once to weather new ranges.
+- add_landmass makes land from a shape (relief 0.4 to 0.7 gives hills); add_mountain_range makes a range along a line of points; then erode once to weather new ranges. A line the DM drew (get_selection) with a range, hills, valley, cliff or coast to go there: shape_along_line.
 - sculpt touches up: smooth, flatten, raise, lower; mode water makes sea or a bay (never lower land far below the sea).
 - Rivers are never drawn as lines on top: add_river_source starts or strengthens one; draw_river makes one follow a course the DM wants. check_hydrology explains the water; drain_lake removes a lake the DM doesn't want.
 - set_climate sets the map's climate; add_climate_region makes a region warmer, colder, wetter or drier (forest, desert, jungle, tundra come from that).

@@ -17,6 +17,7 @@ const TOOL_LABELS: Record<string, string> = {
   view_reference: "Looked at a reference",
   add_landmass: "Added land",
   add_mountain_range: "Added a mountain range",
+  shape_along_line: "Shaped the land along a line",
   sculpt: "Sculpted terrain",
   generate_terrain: "Generated terrain",
   create_map: "Created a map",

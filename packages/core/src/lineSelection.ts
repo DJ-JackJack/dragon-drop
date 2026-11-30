@@ -19,6 +19,35 @@ export const MAX_LINE_POINTS = 500;
 
 const r1 = (n: number) => Math.round(n * 10) / 10;
 
+/**
+ * A freehand line thinned to the points that matter: none closer than `tol` to the line through its neighbours (Douglas and Peucker), and at most `max`
+ * (the tolerance grows until it fits). The ends are kept.
+ */
+export function thinLine(pts: readonly Pt[], tol: number, max = MAX_LINE_POINTS): Pt[] {
+  const clean = pts.filter((p, i) => i === 0 || Math.hypot(p[0] - pts[i - 1][0], p[1] - pts[i - 1][1]) > 1e-9);
+  if (clean.length <= 2) return clean.map((p) => [p[0], p[1]]);
+  let t = Math.max(1e-6, tol);
+  for (;;) {
+    const keep = new Uint8Array(clean.length);
+    keep[0] = keep[clean.length - 1] = 1;
+    const stack: [number, number][] = [[0, clean.length - 1]];
+    while (stack.length) {
+      const [a, b] = stack.pop()!;
+      const [ax, ay] = clean[a], [bx, by] = clean[b], vx = bx - ax, vy = by - ay, l = Math.hypot(vx, vy);
+      let far = -1, fd = t;
+      for (let i = a + 1; i < b; i++) {
+        const [px, py] = clean[i];
+        const d = l > 1e-9 ? Math.abs(vx * (py - ay) - vy * (px - ax)) / l : Math.hypot(px - ax, py - ay);
+        if (d > fd) { fd = d; far = i; }
+      }
+      if (far >= 0) { keep[far] = 1; stack.push([a, far], [far, b]); }
+    }
+    const out = clean.filter((_, i) => keep[i]).map((p) => [p[0], p[1]] as Pt);
+    if (out.length <= max) return out;
+    t *= 1.5;
+  }
+}
+
 export function lineLength(pts: readonly Pt[]): number {
   let len = 0;
   for (let i = 0; i + 1 < pts.length; i++) len += Math.hypot(pts[i + 1][0] - pts[i][0], pts[i + 1][1] - pts[i][1]);

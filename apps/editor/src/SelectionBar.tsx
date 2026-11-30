@@ -2,7 +2,7 @@
  * The bar over the map that says what is selected, lets the DM lock Claude's edits to an area, and has the "Ask Claude about this" box
  * (which types the question into the Claude Code terminal, with a pointer to the selection, when Claude is idle).
  */
-import { useEffect, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import { forAssistant, useAssistantName } from "./assistantName.ts";
 import { type Features, type Selection, describeSelection, selectionShape } from "@mapmaker/core";
 import type { LineAction } from "./lineUi.ts";
@@ -12,7 +12,7 @@ export interface AskResult {
   message: string;
 }
 
-export function SelectionBar({ selection, lock, lockPref, features, kmPerPx, canAsk, onClear, onLockPref, onAsk, actions }: {
+export function SelectionBar({ selection, lock, lockPref, features, kmPerPx, canAsk, onClear, onLockPref, onAsk, actions, makeOptions }: {
   selection: Selection | null;
   lock: boolean;
   lockPref: boolean;
@@ -25,6 +25,8 @@ export function SelectionBar({ selection, lock, lockPref, features, kmPerPx, can
   onAsk: (text: string, selection: string, locked: boolean) => Promise<AskResult>;
   /** A line's quick buttons (lineUi.ts): something built along it at once, without the AI. */
   actions?: LineAction[];
+  /** Settings for those buttons, shown under them (a world map's size and side: LineMakeOptions). */
+  makeOptions?: ReactNode;
 }) {
   const ai = useAssistantName();
   const [text, setText] = useState("");
@@ -63,6 +65,7 @@ export function SelectionBar({ selection, lock, lockPref, features, kmPerPx, can
         <div className="sel-row sel-make" role="group" aria-label="Make something along the line" data-testid="selection-make">
           <span className="muted">Make it:</span>
           {actions.map((a) => <button key={a.id} onClick={() => { a.run(); onClear(); }} title={a.title} data-testid={`selection-make-${a.id}`}>{a.label}</button>)}
+          {makeOptions}
         </div>
       ) : null}
       {canAsk ? (

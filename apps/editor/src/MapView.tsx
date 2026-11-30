@@ -5,7 +5,7 @@ import {
   type RiverSize, type RiverSource,
   distUnit, fmtHeight, fromKm,
 } from "@mapmaker/core";
-import { type FeatureClip, type ViewKeyAction, ARROW_DIRECTION, KEY_ZOOM_STEP, applyViewKey, boxSelect, clipBounds, copyFeatures, deleteFeatures, featureKindOf, moveFeatures, pasteFeatures, selectionFromIds, selectionIds, toggleInSelection, viewKeyAction } from "@mapmaker/core";
+import { type FeatureClip, type ViewKeyAction, ARROW_DIRECTION, thinLine, KEY_ZOOM_STEP, applyViewKey, boxSelect, clipBounds, copyFeatures, deleteFeatures, featureKindOf, moveFeatures, pasteFeatures, selectionFromIds, selectionIds, toggleInSelection, viewKeyAction } from "@mapmaker/core";
 import { armItemsPaste, getClip, itemsCopied, setClip, unstack } from "./clipboard.ts";
 import { traceCtl } from "./trace.ts";
 import { forAssistant } from "./assistantName.ts";
@@ -138,7 +138,7 @@ export function MapView({ meta, tool, brush, showGrid, onShowGrid, hillshade, sm
   const drawQueued = useRef(false);
   const pointer = useRef<{ x: number; y: number } | null>(null);
   const drag = useRef<{
-    mode: "pan" | "brush" | "move" | "draw" | "river" | "rect" | "area" | "marquee" | "trace" | "realm" | "biome" | "reveal"; sx: number; sy: number; ox: number; oy: number; lastX: number; lastY: number; target?: number;
+    mode: "pan" | "brush" | "move" | "draw" | "river" | "rect" | "area" | "marquee" | "trace" | "realm" | "biome" | "reveal" | "line"; sx: number; sy: number; ox: number; oy: number; lastX: number; lastY: number; target?: number;
     hit?: Hit;
     /** move: the places and labels moving together (when there are two or more), whether the pointer has really moved yet, and whether it went down on one of a group (a click without a drag then picks that one). marquee: whether it adds to the group, and what was in it before. */
     ids?: string[]; moved?: boolean; groupClick?: boolean; add?: boolean; base?: string[];
@@ -148,6 +148,8 @@ export function MapView({ meta, tool, brush, showGrid, onShowGrid, hillshade, sm
     far?: number;
     /** draw mode: the line so far (map px) and its length on screen */
     pts?: [number, number][]; len?: number;
+    /** line mode (the Select area tool's Line): the points clicked before this press, and what a click (no drag) does */
+    before?: [number, number][] | null; click?: () => void;
   } | null>(null);
   const hitsRef = useRef<Hit[]>([]);
   const moveOverride = useRef<{ id: string; ids?: string[]; dx: number; dy: number } | null>(null);
@@ -937,9 +939,14 @@ export function MapView({ meta, tool, brush, showGrid, onShowGrid, hillshade, sm
       const lc = lastClick.current, now = performance.now();
       const dbl = !!lc && now - lc.t < 400 && Math.hypot(p.x - lc.x, p.y - lc.y) < 8;
       lastClick.current = { t: now, x: p.x, y: p.y };
-      if (nearFirst || (dbl && pd.length >= (line ? 2 : 3))) finishPoly();
-      else if (!dbl) polyDraft.current = [...pd, [m.x, m.y]];
-      requestDraw();
+      const click = () => {
+        if (nearFirst || (dbl && pd.length >= (line ? 2 : 3))) finishPoly();
+        else if (!dbl) polyDraft.current = [...pd, [m.x, m.y]];
+        requestDraw();
+      };
+      // a line can also be drawn freehand: a drag draws it (carrying on from any points clicked before) and letting go finishes it
+      if (line) { drag.current = { mode: "line", sx: p.x, sy: p.y, ox: v.ox, oy: v.oy, lastX: m.x, lastY: m.y, pts: [[m.x, m.y]], far: 0, before: polyDraft.current, click }; return; }
+      click();
       return;
     }
     if (tl === "area") {
@@ -1053,6 +1060,13 @@ export function MapView({ meta, tool, brush, showGrid, onShowGrid, hillshade, sm
       // a group only starts to move once the pointer has really moved: a click never shifts anything
       if (d.ids && !d.moved && Math.hypot(p.x - d.sx, p.y - d.sy) > 4) d.moved = true;
       if (!d.ids || d.moved) moveOverride.current = { id: d.hit.id, ids: d.ids, dx: m.x - d.lastX, dy: m.y - d.lastY };
+    } else if (d?.mode === "line" && d.pts) {
+      d.far = Math.max(d.far ?? 0, Math.hypot(p.x - d.sx, p.y - d.sy));
+      const [lx, ly] = d.pts[d.pts.length - 1];
+      if (d.far >= 6 && Math.hypot(m.x - lx, m.y - ly) * viewRef.current.scale > 3) {
+        d.pts.push([m.x, m.y]);
+        polyDraft.current = [...(d.before ?? []), ...d.pts];
+      }
     } else if (d?.mode === "area" && d.pts) {
       d.far = Math.max(d.far ?? 0, Math.hypot(p.x - d.sx, p.y - d.sy));
       const [lx, ly] = d.pts[d.pts.length - 1];
@@ -1096,6 +1110,13 @@ export function MapView({ meta, tool, brush, showGrid, onShowGrid, hillshade, sm
     if (d?.mode === "pan" && d.pick && optsRef.current.tool === "select") {
       const pp = pointer.current;
       if (pp && Math.hypot(pp.x - d.sx, pp.y - d.sy) < 4) onPointRef.current(d.lastX, d.lastY);
+    }
+    if (d?.mode === "line") {
+      drag.current = null;
+      if ((d.far ?? 0) < 6 || !d.pts || d.pts.length < 2) { polyDraft.current = d.before ?? null; d.click?.(); return; }
+      polyDraft.current = thinLine([...(d.before ?? []), ...d.pts], 0.75 / viewRef.current.scale);
+      finishPoly();
+      return;
     }
     if (d?.mode === "area") {
       drag.current = null;

@@ -1466,6 +1466,20 @@ try {
     await page.getByTestId("selection-bar").waitFor({ state: "detached", timeout: 5000 });
     await page.getByRole("button", { name: /Undo/ }).click();
     await page.getByTestId("history").getByText("Mountain range along the line").first().waitFor({ state: "detached", timeout: 10000 }).catch(() => {});
+    // Follow this line, freehand: a drag draws the line, Large and Coast shape a coast along it (one undo step, taken back)
+    await page.mouse.move(rb.x + rb.width * 0.3, rb.y + rb.height * 0.62);
+    await page.mouse.down();
+    await page.mouse.move(rb.x + rb.width * 0.45, rb.y + rb.height * 0.68, { steps: 8 });
+    await page.mouse.move(rb.x + rb.width * 0.62, rb.y + rb.height * 0.6, { steps: 8 });
+    await page.mouse.up();
+    await page.getByTestId("selection-text").getByText(/a line of \d+ points, [\d,]+ km/).waitFor({ timeout: 5000 });
+    await page.getByTestId("line-make-size-large").click();
+    await page.getByTestId("selection-make-coast").click();
+    await page.getByTestId("history").getByText("Coast along the line").first().waitFor({ timeout: 10000 });
+    await page.getByTestId("selection-bar").waitFor({ state: "detached", timeout: 5000 });
+    await page.screenshot({ path: path.join(shots, "e2e-4b-follow-line-coast.png") });
+    await page.getByRole("button", { name: /Undo/ }).click();
+    await page.getByTestId("history").getByText("Coast along the line").first().waitFor({ state: "detached", timeout: 10000 }).catch(() => {});
     await page.getByTestId("area-rect").click();
   }
 
@@ -1679,8 +1693,17 @@ try {
     await page.getByTestId("history").getByText("Fill a hollow with water").first().waitFor({ timeout: 10000 });
     await page.mouse.move(cx(540), cy(72));
     await page.getByTestId("city-status").getByText(/water/).waitFor({ timeout: 5000 });
-    // the Line tool: a line clicked out and finished with a double-click is the selection; the selection bar makes a street along it
+    // the Line tool: a line dragged freehand is the selection too (cleared again); then a line clicked out and finished with a double-click, and the selection bar
+    // makes a street along it
     await page.getByTestId("ctool-cityline").click();
+    await page.mouse.move(cx(40), cy(340));
+    await page.mouse.down();
+    await page.mouse.move(cx(200), cy(350), { steps: 8 });
+    await page.mouse.move(cx(350), cy(338), { steps: 8 });
+    await page.mouse.up();
+    await page.getByTestId("selection-text").getByText(/a line of \d+ points, [\d,]+ m/).waitFor({ timeout: 5000 });
+    await page.getByTestId("selection-clear").click();
+    await page.getByTestId("selection-bar").waitFor({ state: "detached", timeout: 5000 });
     await page.mouse.click(cx(40), cy(380));
     await page.mouse.click(cx(200), cy(386));
     await page.mouse.dblclick(cx(350), cy(380));

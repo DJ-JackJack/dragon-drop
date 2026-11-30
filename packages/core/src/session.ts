@@ -12,6 +12,7 @@ import {
   addLandmass, addMountainRange, generateTerrain, sculpt,
 } from "./terrain.ts";
 import { type ErodeParams, erodeTerrainWithin } from "./hydrology.ts";
+import { type LineShapeParams, LINE_SHAPE_NAMES, shapeAlongLine } from "./lineShape.ts";
 import { type PaintFloorParams, MATERIALS, isBattle, paintFloor } from "./battle.ts";
 import { type Features, type FeaturesPatch, applyFeaturesPatch, describeFeaturesPatch, emptyFeatures } from "./features.ts";
 import { type EditLock, type SelectionMask, featuresOutsideLock, selectionMask } from "./selection.ts";
@@ -39,6 +40,8 @@ export type Command =
   | { op: "generate_terrain"; params: GenerateTerrainParams }
   | { op: "add_landmass"; params: AddLandmassParams }
   | { op: "add_mountain_range"; params: MountainRangeParams }
+  /** A feature shaped along a line (lineShape.ts): a range, hills, a ridge, a valley, a gorge, a cliff or a coast, blended into the ground. */
+  | { op: "shape_along_line"; params: LineShapeParams }
   | { op: "sculpt"; params: SculptParams }
   /** Several dabs of a brush stroke at once (one mouse move): one change, one patch for the editors. */
   | { op: "sculpt_dabs"; dabs: SculptParams[] }
@@ -97,6 +100,8 @@ export function describeCommand(cmd: Command): string {
       return `Add landmass (${cmd.params.shape.type})`;
     case "add_mountain_range":
       return `Add mountain range (${cmd.params.path.length} pts, ${r(cmd.params.peakM ?? 2800)} m)`;
+    case "shape_along_line":
+      return `${LINE_SHAPE_NAMES[cmd.params.kind] ?? "Land"} along the line`;
     case "sculpt": {
       const s = cmd.params.shape;
       const where = s.type === "circle" ? ` at ${r(s.x)},${r(s.y)}` : "";
@@ -127,7 +132,7 @@ export function describeCommand(cmd: Command): string {
 
 const MAX_HISTORY_BYTES = 384 * 1024 * 1024;
 /** The commands that change heights and so can be clipped to a lock. */
-const LOCK_CLIPS = new Set<Command["op"]>(["generate_terrain", "add_landmass", "add_mountain_range", "sculpt", "sculpt_dabs", "erode", "replace_heights", "patch_heights"]);
+const LOCK_CLIPS = new Set<Command["op"]>(["generate_terrain", "add_landmass", "add_mountain_range", "shape_along_line", "sculpt", "sculpt_dabs", "erode", "replace_heights", "patch_heights"]);
 
 export class MapSession {
   doc: MapDoc;
@@ -184,6 +189,12 @@ export class MapSession {
       case "generate_terrain": rect = generateTerrain(this.doc, cmd.params); break;
       case "add_landmass": rect = addLandmass(this.doc, cmd.params); break;
       case "add_mountain_range": rect = addMountainRange(this.doc, cmd.params); break;
+      case "shape_along_line": {
+        const out = shapeAlongLine(this.doc, cmd.params);
+        if (out.error) throw new Error(out.error);
+        rect = out.rect;
+        break;
+      }
       case "sculpt": rect = sculpt(this.doc, cmd.params); break;
       case "sculpt_dabs": for (const p of cmd.dabs.slice(0, 64)) rect = rectUnion(rect, sculpt(this.doc, p)); break;
       case "paint_floor": rect = paintFloor(this.doc, cmd.params); break;

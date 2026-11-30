@@ -79,6 +79,7 @@ export * from "./paintEngine.ts";
 export * from "./hydroSummary.ts";
 export * from "./selection.ts";
 export * from "./lineSelection.ts";
+export * from "./lineShape.ts";
 export * from "./wallCorner.ts";
 export * from "./hexKey.ts";
 export * from "./cityFill.ts";

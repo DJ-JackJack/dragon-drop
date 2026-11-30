@@ -35,6 +35,24 @@ describe("a line selection", () => {
     await hub.close();
   });
 
+  it("Follow this line: Claude's shape_along_line follows the selected line and says where the land went (one undo step)", async () => {
+    const hub = fresh();
+    await hub.createProject({ name: "World", width: 128, height: 128, kmPerPx: 4 });
+    await call(hub, "generate_terrain", { template: "continent", seed: 4 });
+    await expect(call(hub, "shape_along_line", { kind: "range" })).rejects.toThrow(/draw the line first/);
+    await hub.handleClient(ws, { t: "selection", selection: { kind: "line", points: [[20, 50], [108, 60]] }, lock: false });
+    const before = Float32Array.from(hub.session.doc.height.data);
+    const r = await call(hub, "shape_along_line", { kind: "coast", size: "large", side: "right" });
+    expect(r).toMatchObject({ kind: "coast", side: "right", facing: "the land to the south" });
+    expect(r.width_km).toBeCloseTo(r.width_px * 4, 0);
+    expect(Array.from(hub.session.doc.height.data)).not.toEqual(Array.from(before));
+    await runTool(hub.toolContext("mcp"), "undo", {}); // (it answers in words)
+    expect(Array.from(hub.session.doc.height.data)).toEqual(Array.from(before));
+    const v = await call(hub, "shape_along_line", { kind: "valley", points: [[20, 64], [108, 64]], height_m: 120 });
+    expect(v).toMatchObject({ kind: "valley", height_m: 120, done: "Valley along the line" });
+    await hub.close();
+  });
+
   it("on a settlement, in metres: only a line or a point, never held to an area", async () => {
     const hub = fresh();
     await hub.createProject({ name: "World", width: 128, height: 128, kmPerPx: 4 });

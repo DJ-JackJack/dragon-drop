@@ -1,8 +1,9 @@
 /**
  * A line the DM drew to say "along here" (core lineSelection.ts): drawn on the map in gold, and the selection bar's quick buttons that build on it without the AI,
- * each one undo step. On a world map (map px): a mountain range, a river, a road. On a settlement (metres): a street, a wall, a river, a ridge, a valley.
+ * each one undo step. On a world map (map px): a mountain range, hills, a ridge, a valley, a gorge, a cliff or a coast, each shaped along it and blended into the
+ * ground (Follow this line, core lineShape.ts), a river, a road. On a settlement (metres): a street, a wall, a river, a ridge, a valley.
  */
-import { type CitySpec, type FeaturesPatch, type MapMeta, cleanCityWall, cleanLandform, newFeatureId, streetWidthFor } from "@mapmaker/core";
+import { type CitySpec, type FeaturesPatch, type LineShapeKind, LINE_SHAPE_NAMES, cleanCityWall, cleanLandform, newFeatureId, streetWidthFor } from "@mapmaker/core";
 import { store } from "./store.ts";
 
 type Pt = [number, number];
@@ -31,27 +32,52 @@ export function drawSelectedLine(ctx: CanvasRenderingContext2D, pts: readonly Pt
   ctx.restore();
 }
 
-/** How far along the line each point is (0 at its first point, 1 at its last). */
-function along(pts: readonly Pt[]): number[] {
-  const d = [0];
-  for (let i = 1; i < pts.length; i++) d.push(d[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]));
-  const len = d[d.length - 1] || 1;
-  return d.map((x) => x / len);
+/** The Make it buttons' settings for a world map's line: how big, and for a cliff or a coast the other side from the one it would choose. Kept on this computer. */
+export interface LineMakeSettings { size: 0.5 | 1 | 2; flip: boolean }
+const MAKE_KEY = "dd.lineMake";
+function loadMake(): LineMakeSettings {
+  try {
+    const v = JSON.parse(localStorage.getItem(MAKE_KEY) ?? "null") as Partial<LineMakeSettings> | null;
+    if (v && (v.size === 0.5 || v.size === 1 || v.size === 2)) return { size: v.size, flip: !!v.flip };
+  } catch { /* (no storage here, or a damaged value: the usual settings) */ }
+  return { size: 1, flip: false };
 }
+let make: LineMakeSettings = loadMake();
+const makeSubs = new Set<() => void>();
+export const lineMake = {
+  get: (): LineMakeSettings => make,
+  set(p: Partial<LineMakeSettings>) {
+    make = { ...make, ...p };
+    try { localStorage.setItem(MAKE_KEY, JSON.stringify(make)); } catch { /* (kept for this session only) */ }
+    for (const f of makeSubs) f();
+  },
+  subscribe(f: () => void) { makeSubs.add(f); return () => { makeSubs.delete(f); }; },
+};
+
+const SHAPE_TIPS: Record<LineShapeKind, string> = {
+  range: "A mountain range along the line: rising from the ground there (joining old mountains rather than doubling them), tallest in its middle, with spurs, weathered",
+  hills: "Rolling hills along the line and either side of it, rising from the ground there",
+  ridge: "A single narrow ridge along the line, sharp-crested, rising from the ground there",
+  valley: "A valley along the line, cut below its banks, its floor always falling so the water runs along it (rivers follow once they are worked out again)",
+  gorge: "A narrow, deep gorge along the line with near-upright walls, its floor always falling",
+  cliff: "A cliff along the line: one side lifted above the other (the side already higher, or the other with Other side), the high ground sloping gently away behind",
+  coast: "A coast along the line: land on one side, sea on the other (the side with more land stays land, or the other with Other side). Sea on the land side is filled as far as the land, land on the sea side cut away as far as the sea, with bays and headlands",
+};
 
 /** The world map's quick buttons for a line. */
-export function worldLineActions(meta: MapMeta, pts: Pt[]): LineAction[] {
-  return [
-    {
-      id: "range", label: "Mountain range", title: "Raise a mountain range along the line, highest in its middle (one undo step). Erode it afterwards to weather it, or ask the AI for a range shaped as you describe",
-      run: () => {
-        const t = along(pts), peak = 2600;
-        store.send({
-          t: "cmd", label: "Mountain range along the line",
-          cmd: { op: "add_mountain_range", params: { path: pts, widthPx: Math.max(4, meta.width * 0.02), peakM: peak, roughness: 0.55, heightsM: t.map((x) => Math.round(peak * (0.6 + 0.4 * Math.sin(Math.PI * x)))), spurs: 0.35, seed: Math.floor(Math.random() * 2 ** 31) } },
-        });
-      },
+export function worldLineActions(pts: Pt[]): LineAction[] {
+  const shape = (kind: LineShapeKind): LineAction => ({
+    id: kind, label: LINE_SHAPE_NAMES[kind], title: `${SHAPE_TIPS[kind]} (one undo step)`,
+    run: () => {
+      const o = lineMake.get();
+      store.send({
+        t: "cmd", label: `${LINE_SHAPE_NAMES[kind]} along the line`,
+        cmd: { op: "shape_along_line", params: { kind, points: pts, scale: o.size, side: o.flip ? "other" : "auto", seed: Math.floor(Math.random() * 2 ** 31) } },
+      });
     },
+  });
+  return [
+    shape("range"), shape("hills"), shape("ridge"), shape("valley"), shape("gorge"), shape("cliff"), shape("coast"),
     { id: "river", label: "River", title: "A river along the line: a channel cut so it always runs downhill, with a source at its upper end (one undo step)", run: () => store.send({ t: "draw_river", points: pts, size: "river" }) },
     { id: "road", label: "Road", title: "A road along the line, as drawn (one undo step)", run: () => send({ upsertLines: [{ id: newFeatureId("l"), kind: "road", points: pts }] }, "Road along the line") },
   ];
